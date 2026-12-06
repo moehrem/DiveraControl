@@ -50,20 +50,26 @@ def test_normalization() -> None:
 @pytest.mark.parametrize("statuses", [[True], [4], ["unknown"], [1.0], None, "1"])
 def test_invalid_status_selection_uses_defaults(statuses: object) -> None:
     """Reject malformed or unsupported status selections."""
-    assert normalize_calendar_filter({"participation": statuses})[
-        "participation"
-    ] == [0, 1, 2, 3]
+    assert normalize_calendar_filter({"participation": statuses})["participation"] == [
+        0,
+        1,
+        2,
+        3,
+    ]
 
 
 def test_invalid_modes_and_flags() -> None:
     """Invalid settings are replaced independently by safe defaults."""
-    assert normalize_calendar_filter(
-        {
-            "addressed": "unknown",
-            "participation_enabled": "true",
-            "include_not_answerable": 0,
-        }
-    ) == normalize_calendar_filter()
+    assert (
+        normalize_calendar_filter(
+            {
+                "addressed": "unknown",
+                "participation_enabled": "true",
+                "include_not_answerable": 0,
+            }
+        )
+        == normalize_calendar_filter()
+    )
 
 
 @pytest.mark.parametrize(
@@ -85,9 +91,7 @@ def test_invalid_modes_and_flags() -> None:
 def test_addressed_modes(addressed: str, actual: object, expected: bool) -> None:
     """Filter only explicit boolean addressing values when requested."""
     filters = normalize_calendar_filter({"addressed": addressed})
-    assert (
-        should_include_event({"ucr_self_addressed": actual}, filters) is expected
-    )
+    assert should_include_event({"ucr_self_addressed": actual}, filters) is expected
 
 
 @pytest.mark.parametrize("status", [0, 1, 2, 3])
