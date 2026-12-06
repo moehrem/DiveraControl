@@ -4,6 +4,8 @@ import logging
 from collections.abc import Mapping
 from typing import Any, TypedDict
 
+from .const import D_CALENDAR_FILTER
+
 _LOGGER = logging.getLogger(__name__)
 
 ADDRESSED_MODES = ("all", "true", "false")
@@ -49,6 +51,19 @@ def normalize_calendar_filter(settings: object = None) -> CalendarFilter:
             if isinstance(include_not_answerable, bool)
             else True
         ),
+    }
+
+
+def with_calendar_filter_defaults(relation: dict[str, Any]) -> dict[str, Any]:
+    """Fill missing filter settings without overwriting existing relation data."""
+    existing = relation.get(D_CALENDAR_FILTER)
+    defaults = normalize_calendar_filter()
+    return {
+        **relation,
+        D_CALENDAR_FILTER: {
+            **defaults,
+            **(existing if isinstance(existing, Mapping) else {}),
+        },
     }
 
 
