@@ -221,6 +221,8 @@ Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbe
 
 **CI-Ergebnis (06.12.2026):** [HomeAssistant Tests #3](https://github.com/Bhomas86/DiveraControl/actions/runs/47702898751) bestanden; [HomeAssistant CI #1](https://github.com/Bhomas86/DiveraControl/actions/runs/47702898723) fehlgeschlagen. hassfest bestanden. Black meldete vier Formatierungsabweichungen, die entsprechend dem CI-Diff korrigiert wurden (bis Commit `b1fcf6f`); Ruff, Pylint und MyPy wurden im ersten Lauf übersprungen. HACS meldete ausschließlich fehlende Repository-Topics und deaktivierte Issues im Fork; Manifestprüfung bestanden. Repository-Einstellungen müssen durch den Inhaber angepasst werden. Keine Abschwächung der CI-Regeln. Erneute CI ausstehend.
 
+**CI-Folgelauf #4:** [HomeAssistant CI](https://github.com/Bhomas86/DiveraControl/actions/runs/47703280545): Black, Ruff, Pylint (10.00/10) und hassfest bestanden. MyPy meldete eine fehlende Typannotation für `relation` in `calendar_entity.py`; diese wurde in Commit `7c78ddd` ergänzt, ohne Änderung der Laufzeitlogik. [HomeAssistant Tests #6](https://github.com/Bhomas86/DiveraControl/actions/runs/47703280459) bestanden. Die HACS-Metadatenfehler stammten noch aus dem Lauf vor der Änderung der Repository-Einstellungen; der Inhaber meldet Topics und Issues inzwischen eingerichtet. Erneute Prüfung beider Workflows ausstehend.
+
 **Manuelle Abnahme (isolierte HA-Testinstanz, erst nach CI):**
 
 - [ ] Bestehenden Config-Entry von Version 2.2.0 aktualisieren; keine neue Anmeldung erforderlich, Kalender ohne Filter unverändert.
