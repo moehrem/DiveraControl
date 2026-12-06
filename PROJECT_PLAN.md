@@ -227,6 +227,10 @@ Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbe
 
 **Manuelle Abnahme (isolierte HA-Testinstanz, erst nach CI):**
 
+**Erster Praxistest:** Der Betreiber hat die bestehende Integration von 2.2.0 auf 2.3.0 aktualisiert und Schema 2 / Minor 3 mit einer UCR bestätigt. Die standardmäßige Adressierung `all` war vorhanden; die Änderung über die Oberfläche auf `true` wurde gespeichert und bewirkte einen sichtbaren Unterschied im Kalender. Die Teilnahmefilter waren noch deaktiviert, alle vier Status ausgewählt und Termine ohne Antwortmöglichkeit zugelassen. Keine Zugangsdaten oder Termininhalte übermittelt. Weitere manuelle Tests (insbesondere Teilnahmestatus, Wiederherstellung und Protokollprüfung) stehen aus.
+
+- [x] Migration auf Schema 2.3 und Übernahme der UCR bestätigt.
+- [x] Standardwert `all`, Speichern von `true` und sichtbare Filterwirkung bestätigt.
 - [ ] Bestehenden Config-Entry von Version 2.2.0 aktualisieren; keine neue Anmeldung erforderlich, Kalender ohne Filter unverändert.
 - [ ] Optionen → Kalenderfilter öffnen, UCR auswählen; Adressierungsmodus und Mehrfachauswahl prüfen.
 - [ ] Nur persönlich adressiert + Status 0/1, ohne Antwortmöglichkeit aus: nur persönlich adressierte offene/zugesagte Termine sichtbar.
