@@ -4,7 +4,7 @@
 **Arbeitsbranch:** `feature/calendar-filters` (Basis: `dev`)  
 **Ziel für Pull Request:** [moehrem/DiveraControl](https://github.com/moehrem/DiveraControl), Branch `dev`  
 **Feature Request:** [moehrem/DiveraControl#180](https://github.com/moehrem/DiveraControl/issues/180)  
-**Stand:** 06.12.2026 · AP-01 implementiert und isoliert getestet; Integration und CI ausstehend
+**Stand:** 06.12.2026 · AP-01 und AP-02 implementiert und isoliert getestet; HA-Integration und CI ausstehend
 
 ## 1. Projektziel und Umfang
 
@@ -92,17 +92,21 @@ Die vorhandenen Cluster- und UCR-Daten bleiben erhalten; jede UCR erhält zusät
 
 **Implementierung:** `normalize_calendar_filter()` erzeugt kanonische, voneinander unabhängige Einstellungen; `should_include_event()` prüft beide Filterdimensionen. 45 isolierte Unit-Tests unter Python 3.13 erfolgreich (06.12.2026). Die getesteten Quelldateien wurden anhand ihrer Git-Blob-SHAs mit dem Arbeitsbranch abgeglichen. Die vollständige Home-Assistant-Testsuite und Python-3.14-CI bleiben offen.
 
-### AP-02 · Config-Entry-Migration und Schema-Version
-**Dateien:** `__init__.py`, `manifest.json`, ggf. `const.py`
+### AP-02 · Config-Entry-Migration und Schema-Version — implementiert
+**Dateien:** `__init__.py`, `manifest.json`, `calendar_filters.py`, `tests/test_init.py`
 
-- [ ] Vorhandene `async_migrate_entry`-Migrationskette analysieren; keine alte Migration übergehen.
-- [ ] Minor-Version entsprechend der Projektkonvention erhöhen; Manifest-/ConfigFlow-Version konsistent halten.
-- [ ] Migrationsschritt für vorhandene `user_cluster_relations` implementieren.
-- [ ] Für jede UCR fehlende Filterwerte ergänzen; bestehende `username`, `accesskey` und unbekannte Zusatzfelder beibehalten.
-- [ ] Migration **idempotent** durchführen: bestehende Filtereinstellungen nicht überschreiben.
-- [ ] Keine ungewollte Änderung an Cluster-IDs, UCR-IDs oder Entitäts-IDs.
+- [x] Vorhandene `async_migrate_entry`-Migrationskette analysieren; keine alte Migration übergehen.
+- [x] Minor-Version entsprechend der Projektkonvention erhöhen; Manifest-/ConfigFlow-Version konsistent halten.
+- [x] Migrationsschritt für vorhandene `user_cluster_relations` implementieren.
+- [x] Für jede UCR fehlende Filterwerte ergänzen; bestehende `username`, `accesskey` und unbekannte Zusatzfelder beibehalten.
+- [x] Migration **idempotent** durchführen: bestehende Filtereinstellungen nicht überschreiben.
+- [x] Keine ungewollte Änderung an Cluster-IDs, UCR-IDs oder Entitäts-IDs.
 
 **Akzeptanz:** Alte Konfigurationen werden ohne Datenverlust übernommen und zeigen standardmäßig dieselben Termine wie vorher.
+
+**Implementierung:** Manifestversion `2.3.0` (Config-Entry-Version `2`, Minor-Version `3` aus `const.py` / ConfigFlow). `async_migrate_entry()` führt `_migrate_to_v2_3_0()` nach dem bisherigen 2.0-Migrationsschritt aus. Neue Filterfelder werden mittels `with_calendar_filter_defaults()` pro UCR ergänzt; vorhandene gültige Filterwerte, unbekannte Zusatzfelder, Zugangsdaten und UCR-Schlüssel bleiben erhalten. Nicht als Mapping gespeicherte Filterdaten erhalten Standardwerte; fehlerhafte UCR-Einträge bzw. Relations-Strukturen werden nicht gelöscht. Die bisherige Anpassung der Config-Entry-Unique-ID und Bereinigung der Entity Registry bleiben auf den historischen 1.x→2.0-Pfad begrenzt. Die 2.x→2.3-Migration benötigt keine DIVERA-API-Abfrage.
+
+**Tests (06.12.2026):** 13/13 isolierte pytest-Tests unter Python 3.13 erfolgreich. Die getestete Filterdatei stimmt mit dem Git-Blob überein; der getestete Ausschnitt von `__init__.py` (neuer Migrationshelfer und `async_migrate_entry()`) wurde anhand einer Prüfsumme mit GitHub abgeglichen. Die lokale Testumgebung verwendet simulierte Home-Assistant-Config-Entries; ältere Migrationshelfer sind für die Prüfung der Aufrufkette gemockt. Zusätzliche HA-Tests wurden in `tests/test_init.py` ergänzt (Upgrades von 2.0/2.1/2.2, mehrere UCRs, Idempotenz, fehlerhafte Relationsdaten); die vorhandenen 1.x-Upgradetests prüfen nun auch die Filterdefaults. Diese HA-Tests und die vollständige Python-3.14-CI sind noch nicht ausgeführt. Neue Config-Entries erhalten die persistierten Filterdefaults erst mit AP-03. Keine Freigabe zur produktiven Installation.
 
 ### AP-03 · Erstanlage und Erweiterung vorhandener Benutzer
 **Dateien:** `config_flow.py`, ggf. `divera_api.py`-Mapping-Helfer / `schemas.py`
@@ -170,7 +174,9 @@ Die vorhandenen Cluster- und UCR-Daten bleiben erhalten; jede UCR erhält zusät
 Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbezogenen Daten oder API-Schlüssel in Tests/Commits aufnehmen.
 
 ### AP-07 · Config-Flow-, Options-Flow- und Migrationstests
-**Dateien:** neue/erweiterte Tests unter `tests/`
+**Dateien:** `tests/test_init.py`, weitere neue/erweiterte Tests unter `tests/`
+
+**Zwischenstand:** Migrationstests für die bestehenden Versionen 2.0/2.1/2.2, mehrere UCRs, wiederholte Migration und den alten Upgrade-Pfad sind im Repository ergänzt. 13 isolierte Tests mit Mock-Umgebung bestanden; die HA-Ausführung und die Config-/Options-Flow-Tests bleiben offen.
 
 - [ ] Migration von bestehender Konfiguration ohne `calendar_filter` (eine UCR).
 - [ ] Migration mit mehreren UCRs und unterschiedlichen bestehenden Zusatzdaten.
@@ -224,18 +230,18 @@ mypy custom_components/diveracontrol
 
 ## 6. Reihenfolge, Status und Fertigstellung
 
-**Abhängigkeiten:** AP-01 → AP-02 / AP-03 → AP-04 / AP-05 → AP-06 / AP-07 → AP-08. AP-00 und AP-01 sind abgeschlossen; AP-06 wurde mit isolierten Filtertests begonnen. AP-02 bis AP-05 sowie AP-07 und AP-08 sind offen.
+**Abhängigkeiten:** AP-01 → AP-02 / AP-03 → AP-04 / AP-05 → AP-06 / AP-07 → AP-08. AP-00 und AP-01 sind abgeschlossen; AP-02 ist implementiert und isoliert getestet. AP-06 und AP-07 wurden begonnen; AP-03 bis AP-05 und AP-08 sind offen. Die vollständige HA-/CI-Validierung steht weiterhin aus.
 
 | Paket | Inhalt | Status |
 |---|---|---|
 | AP-00 | Fork und Arbeitsbranch | Erledigt; Upstream-Abgleich am 06.12.2026 |
 | AP-01 | Filtermodell und Semantik | Erledigt (45 isolierte Unit-Tests erfolgreich) |
-| AP-02 | Config-Entry-Migration & Version | Offen |
+| AP-02 | Config-Entry-Migration & Version | Implementiert; 13 isolierte Tests erfolgreich, HA-Tests offen |
 | AP-03 | Config-Flow / Anlage neuer UCRs | Offen |
 | AP-04 | Options-Flow / UI | Offen |
 | AP-05 | Kalenderfilter | Offen |
 | AP-06 | Kalender- und Status-Tests | Begonnen; Entitäts- und HA-Integrationstests offen |
-| AP-07 | Konfigurations- und Migrationstests | Offen |
+| AP-07 | Konfigurations- und Migrationstests | Begonnen; Migrationstests ergänzt, HA-Ausführung und Flow-Tests offen |
 | AP-08 | Dokumentation, CI, Pull Request | Offen |
 
 **Definition of Done:** Optionale Filter pro UCR, sichere Migration, unveränderte Standarddarstellung, vollständig dokumentierte und bestandene Tests/Checks, Pull Request gegen Upstream-`dev`.
