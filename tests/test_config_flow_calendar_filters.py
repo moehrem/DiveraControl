@@ -256,9 +256,7 @@ def test_duplicate_only_cluster_removed_from_candidates(
         unique_id="cluster1",
     )
     flow = _flow(hass, {})
-    flow.possible_entries = {
-        "cluster1": _cluster({101: {D_ACCESSKEY: "duplicate"}})
-    }
+    flow.possible_entries = {"cluster1": _cluster({101: {D_ACCESSKEY: "duplicate"}})}
     with patch.object(flow, "_find_existing_cluster_entry", return_value=entry):
         flow._handle_duplicates()
 
