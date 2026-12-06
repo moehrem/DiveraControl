@@ -111,7 +111,6 @@ class TestDiveraCalendar:
         assert len(entity._event_list) == 0
 
 
-
 @pytest.mark.asyncio
 async def test_calendar_filters_apply_to_initial_data_and_updates(
     hass: HomeAssistant,
