@@ -101,7 +101,7 @@ async def test_selection_and_save_preserve_other_user(hass: HomeAssistant) -> No
     ):
         await flow.async_step_calendar_filter(_selection())
 
-    finish.assert_called_once_with(title="", data={})
+    finish.assert_called_once_with(title="", data={"existing": "keep"})
     reload.assert_awaited_once_with(entry.entry_id)
     relations = entry.data[D_RELATIONS_KEY]
     assert relations["101"][D_ACCESSKEY] == "key_a"
