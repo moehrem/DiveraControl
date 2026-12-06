@@ -94,7 +94,7 @@ class DiveraCalendar(BaseDiveraEntity, CalendarEntity):
             if config_entry is not None
             else {}
         )
-        relation = (
+        relation: object = (
             next(
                 (value for key, value in relations.items() if str(key) == self.ucr_id),
                 {},
