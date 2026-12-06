@@ -4,7 +4,7 @@
 **Arbeitsbranch:** `feature/calendar-filters` (Basis: `dev`)  
 **Ziel für Pull Request:** [moehrem/DiveraControl](https://github.com/moehrem/DiveraControl), Branch `dev`  
 **Feature Request:** [moehrem/DiveraControl#180](https://github.com/moehrem/DiveraControl/issues/180)  
-**Stand:** 06.12.2026 · AP-01 bis AP-07 implementiert; vollständige HA-Testsuite bestanden (377/377); statische CI und HA-Praxistest offen
+**Stand:** 06.12.2026 · AP-00 bis AP-07 implementiert; alle automatisierten Tests und CI-Prüfungen bestanden; AP-08: Praxistest und Upstream-PR offen
 
 ## 1. Projektziel und Umfang
 
@@ -209,8 +209,8 @@ Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbe
 
 - [x] Bedienung, Default-Verhalten und Beispiele in `README.md` und `README.en.md` dokumentieren.
 - [x] Neue Testdaten verwenden ausschließlich synthetische Zugangsdaten und Termininhalte.
-- [ ] Formatierung, Linting, Typprüfung und gesamte Testsuite erfolgreich ausführen.
-- [ ] GitHub Actions `HomeAssistant Tests` und `HomeAssistant CI` beim PR prüfen.
+- [x] Formatierung, Linting, Typprüfung und gesamte Testsuite erfolgreich ausgeführt (CI #6, Tests #8).
+- [x] GitHub Actions `HomeAssistant Tests` und `HomeAssistant CI` beim internen Draft-PR geprüft; beide erfolgreich.
 - [ ] PR nur von `Bhomas86:feature/calendar-filters` nach `moehrem:dev` erstellen.
 - [ ] Auf Issue [#180](https://github.com/moehrem/DiveraControl/issues/180) verweisen, Migration und neue Optionen nachvollziehbar erläutern.
 - [ ] Feedback des Maintainers bearbeiten; erst nach grünem CI und Review als abgeschlossen markieren.
@@ -222,6 +222,8 @@ Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbe
 **CI-Ergebnis (06.12.2026):** [HomeAssistant Tests #3](https://github.com/Bhomas86/DiveraControl/actions/runs/47702898751) bestanden; [HomeAssistant CI #1](https://github.com/Bhomas86/DiveraControl/actions/runs/47702898723) fehlgeschlagen. hassfest bestanden. Black meldete vier Formatierungsabweichungen, die entsprechend dem CI-Diff korrigiert wurden (bis Commit `b1fcf6f`); Ruff, Pylint und MyPy wurden im ersten Lauf übersprungen. HACS meldete ausschließlich fehlende Repository-Topics und deaktivierte Issues im Fork; Manifestprüfung bestanden. Repository-Einstellungen müssen durch den Inhaber angepasst werden. Keine Abschwächung der CI-Regeln. Erneute CI ausstehend.
 
 **CI-Folgelauf #4:** [HomeAssistant CI](https://github.com/Bhomas86/DiveraControl/actions/runs/47703280545): Black, Ruff, Pylint (10.00/10) und hassfest bestanden. MyPy meldete eine fehlende Typannotation für `relation` in `calendar_entity.py`; diese wurde in Commit `7c78ddd` ergänzt, ohne Änderung der Laufzeitlogik. [HomeAssistant Tests #6](https://github.com/Bhomas86/DiveraControl/actions/runs/47703280459) bestanden. Die HACS-Metadatenfehler stammten noch aus dem Lauf vor der Änderung der Repository-Einstellungen; der Inhaber meldet Topics und Issues inzwischen eingerichtet. Erneute Prüfung beider Workflows ausstehend.
+
+**Abschließende automatisierte Validierung (06.12.2026):** Commit `5b2c87bde0acf6a463123997006611e7503dda15`: [HomeAssistant Tests #8](https://github.com/Bhomas86/DiveraControl/actions/runs/47703986549) und [HomeAssistant CI #6](https://github.com/Bhomas86/DiveraControl/actions/runs/47703986412) vollständig erfolgreich. Pytest: 377/377, 11,69 s, Gesamtdeckung 76 %, Filterlogik 100 %, Kalenderentität 95 %. Black: 56 Dateien unverändert; Ruff: bestanden; Pylint: 10,00/10; MyPy: 29 Quelldateien ohne Fehler; hassfest: bestanden; HACS: 10/10 Prüfungen bestanden. Nicht blockierende Warnungen: Node.js-20-basierte vorhandene GitHub-Actions und fehlende Manifest-Kategorien. Keine CI-Regeln abgeschwächt. Freigabe ausschließlich zum Praxistest auf einer isolierten HA-Testinstanz, noch nicht für die produktive Installation oder den Upstream-PR.
 
 **Manuelle Abnahme (isolierte HA-Testinstanz, erst nach CI):**
 
@@ -252,13 +254,13 @@ mypy custom_components/diveracontrol
 **Vor PR verpflichtend prüfen:**
 
 - [x] Vollständige pytest-Suite grün (377/377, Workflow #1; siehe AP-08).
-- [ ] Black, Ruff, Pylint und MyPy grün.
-- [ ] hassfest und HACS Validation grün.
+- [x] Black, Ruff, Pylint und MyPy grün (CI #6).
+- [x] hassfest und HACS Validation grün (CI #6).
 - [ ] Keine unbeabsichtigten Änderungen an `main`, API-Schlüsseln, UCR-IDs oder dem bisherigen Kalenderverhalten.
 
 ## 6. Reihenfolge, Status und Fertigstellung
 
-**Abhängigkeiten:** AP-01 → AP-02 / AP-03 → AP-04 / AP-05 → AP-06 / AP-07 → AP-08. AP-00 bis AP-07 sind implementiert und die vollständige HA-Pytest-Suite ist bestanden. Dokumentation in AP-08 ist ergänzt. Statische CI, hassfest/HACS, Praxistest, Upstream-PR und Review stehen aus.
+**Abhängigkeiten:** AP-01 → AP-02 / AP-03 → AP-04 / AP-05 → AP-06 / AP-07 → AP-08. AP-00 bis AP-07 sind implementiert und die vollständige HA-Pytest-Suite ist bestanden. Dokumentation in AP-08 ist ergänzt. Alle statischen CI-Prüfungen sowie hassfest/HACS sind bestanden. Praxistest, Upstream-PR und Review stehen aus.
 
 | Paket | Inhalt | Status |
 |---|---|---|
@@ -270,6 +272,6 @@ mypy custom_components/diveracontrol
 | AP-05 | Kalenderfilter | Implementiert; HA-Tests bestanden |
 | AP-06 | Kalender- und Status-Tests | Automatisiert bestanden; Praxistest in AP-08 offen |
 | AP-07 | Konfigurations- und Migrationstests | Automatisiert bestanden |
-| AP-08 | Dokumentation, CI, Pull Request | Pytest grün; statische CI, Praxistest und Upstream-PR offen |
+| AP-08 | Dokumentation, CI, Pull Request | Alle automatisierten Prüfungen grün; Praxistest und Upstream-PR offen |
 
 **Definition of Done:** Optionale Filter pro UCR, sichere Migration, unveränderte Standarddarstellung, vollständig dokumentierte und bestandene Tests/Checks, Pull Request gegen Upstream-`dev`.
