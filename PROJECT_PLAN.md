@@ -4,7 +4,7 @@
 **Arbeitsbranch:** `feature/calendar-filters` (Basis: `dev`)  
 **Ziel für Pull Request:** [moehrem/DiveraControl](https://github.com/moehrem/DiveraControl), Branch `dev`  
 **Feature Request:** [moehrem/DiveraControl#180](https://github.com/moehrem/DiveraControl/issues/180)  
-**Stand:** 06.12.2026 · AP-01 bis AP-05 implementiert; Testfälle AP-06/AP-07 ergänzt; 53 isolierte Tests bestanden; CI und HA-Praxistest offen
+**Stand:** 06.12.2026 · AP-01 bis AP-07 implementiert; vollständige HA-Testsuite bestanden (377/377); statische CI und HA-Praxistest offen
 
 ## 1. Projektziel und Umfang
 
@@ -65,7 +65,7 @@ Die vorhandenen Cluster- und UCR-Daten bleiben erhalten; jede UCR erhält zusät
 - Konfiguration: Fehlende oder ungültige Einstellungen werden durch Standardwerte ersetzt. Gültige Statuscodes aus UI-Auswahlen (`"0"` bis `"3"`) werden in Ganzzahlen umgewandelt; Duplikate werden entfernt und eine bewusst leere Liste bleibt leer.
 - `participation = 2` wurde im persönlichen API-Test noch **nicht** verifiziert; deshalb vorerst nicht als empirisch bestätigt kennzeichnen.
 
-> Der Filtervertrag ist in `calendar_filters.py` implementiert; Speicherung pro UCR, Migration, Config-/Options-Flow und Anwendung in der bestehenden Kalenderentität sind umgesetzt. Die vollständige Home-Assistant-Validierung steht noch aus.
+> Der Filtervertrag ist in `calendar_filters.py` implementiert; Speicherung pro UCR, Migration, Config-/Options-Flow und Anwendung in der bestehenden Kalenderentität sind umgesetzt. Die vollständige HA-Pytest-Suite ist bestanden; statische Qualitätsprüfungen und der manuelle HA-Praxistest stehen noch aus.
 
 ## 4. Arbeitspakete
 
@@ -153,7 +153,7 @@ Die vorhandenen Cluster- und UCR-Daten bleiben erhalten; jede UCR erhält zusät
 
 **Implementierung:** Die Kalenderentität lädt ihre UCR-Konfiguration bei der Verarbeitung von Terminen und nutzt `should_include_event()` für den bestehenden Terminbestand. Die beim Setup bereits geladenen Coordinator-Daten werden sofort verarbeitet. Der nächste Termin und die Zeitraumabfrage nutzen dieselbe gefilterte Liste. Keine zusätzlichen API-Aufrufe oder neuen Entitäten.
 
-### AP-06 · Kalender- und API-Daten-Tests — isoliert bestanden
+### AP-06 · Kalender- und API-Daten-Tests — automatisiert bestanden
 **Dateien:** `tests/test_calendar.py`, `tests/test_calendar_filters.py`, anonymisierte Fixtures
 
 **Zwischenstand (06.12.2026):** 53/53 pytest-Tests unter Python 3.13.5 bestanden: 45 Filter-Unit-Tests und 8 Kalenderentitäts-Tests. Quell- und Testdateien mit Git-Blob-SHAs abgeglichen. Der isolierte Lauf verwendet simulierte HA-Klassen, Coordinator und Datumsfunktionen; die echte HA-Testumgebung und Python 3.14 fehlen. Die vollständige HA-Suite ist nicht als bestanden zu werten.
@@ -181,9 +181,10 @@ Die vorhandenen Cluster- und UCR-Daten bleiben erhalten; jede UCR erhält zusät
 
 Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbezogenen Daten oder API-Schlüssel in Tests/Commits aufnehmen.
 
-- [ ] Vollständige Wiederholung mit echter Home-Assistant-Testumgebung / CI und Praxistest.
+- [x] Vollständige Wiederholung in der HA-Testumgebung: 377/377 Tests bestanden (siehe AP-08).
+- [ ] Manuelle Abnahme am realen DIVERA-Kalender (AP-08).
 
-### AP-07 · Config-Flow-, Options-Flow- und Migrationstests — Testfälle implementiert
+### AP-07 · Config-Flow-, Options-Flow- und Migrationstests — automatisiert bestanden
 **Dateien:** `tests/test_init.py`, weitere neue/erweiterte Tests unter `tests/`
 
 **Zwischenstand:** Die Migrationstests und Config-Flow-Tests aus AP-02/AP-03 sind vorhanden. In `tests/test_options_flow_calendar_filters.py` sind 7 zusätzliche Tests für Menü, Speichern, UCR-Isolation, Vorbelegung, unveränderte Konfiguration, ungültige Auswahl und leere Mehrfachauswahl ergänzt. Der Reload-/Entitätsfall ist in `tests/test_calendar.py` isoliert geprüft. Die neuen Options-Flow-Tests und die gesamte HA-Testsuite müssen unter der echten HA-Umgebung ausgeführt werden.
@@ -201,7 +202,7 @@ Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbe
 
 **Akzeptanz:** Rückwärtskompatibilität, Datenintegrität und UCR-Isolation sind automatisiert nachgewiesen.
 
-- [ ] Alle Config-/Options-Flow- und Migrationstests in der echten HA-Testsuite erfolgreich ausführen.
+- [x] Alle Config-/Options-Flow- und Migrationstests in der vollständigen HA-Testsuite ausgeführt und bestanden (siehe AP-08).
 
 ### AP-08 · Dokumentation, Repository-CI und Pull Request — begonnen
 **Dateien:** `README.md`, `README.en.md` sofern passend; PR-Beschreibung
@@ -216,7 +217,7 @@ Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbe
 
 **Akzeptanz:** Reproduzierbar getesteter PR, vollständige Dokumentation und keine Regressionen.
 
-**CI:** Interner [Draft-PR #1 im eigenen Fork](https://github.com/Bhomas86/DiveraControl/pull/1) gegen dessen `dev` dient ausschließlich der Testausführung. Nicht mergen und nicht mit dem späteren Upstream-PR verwechseln. GitHub Actions wurden am 06.12.2026 durch den Repository-Inhaber aktiviert. Dieser Dokumentationscommit stößt die CI-Prüfungen im internen Draft-PR erneut an. Ergebnisse stehen noch aus. Der Beitrag an moehrem bleibt bis zur erfolgreichen Validierung offen.
+**CI:** Interner [Draft-PR #1 im eigenen Fork](https://github.com/Bhomas86/DiveraControl/pull/1) gegen dessen `dev` dient ausschließlich der Testausführung. Nicht mergen und nicht mit dem späteren Upstream-PR verwechseln. GitHub Actions wurden am 06.12.2026 durch den Repository-Inhaber aktiviert. Der Workflow [HomeAssistant Tests #1](https://github.com/Bhomas86/DiveraControl/actions/runs/47699231616) ist für Commit `40c4b4dfa643274ac6ef15c69b2ae2ca3bf97c08` erfolgreich abgeschlossen. Ergebnis: 377 Tests bestanden, keine Fehler, Python 3.14.10, 10,27 s pytest-Laufzeit, 76 % Gesamt-Codeabdeckung. `calendar_filters.py`: 100 %, `calendar_entity.py`: 95 %, `__init__.py`: 88 %, `config_flow.py`: 63 %, `options_flow.py`: 62 %, `schemas.py`: 76 %. Codecov-Upload übersprungen (Workflow-Bedingung für Forks); dies beeinträchtigt den Testlauf nicht. Der zweite Workflow `HomeAssistant CI` wurde bisher nicht als gestartet bestätigt. Er enthält auch einen Zeitplan und kann in Forks separat deaktiviert sein. Statische Qualitätsprüfungen und hassfest/HACS-Validierung sind daher weiterhin offen. Der Beitrag an moehrem bleibt bis zur erfolgreichen Validierung und dem Praxistest offen.
 
 **Manuelle Abnahme (isolierte HA-Testinstanz, erst nach CI):**
 
@@ -246,25 +247,25 @@ mypy custom_components/diveracontrol
 
 **Vor PR verpflichtend prüfen:**
 
-- [ ] Vollständige pytest-Suite grün.
+- [x] Vollständige pytest-Suite grün (377/377, Workflow #1; siehe AP-08).
 - [ ] Black, Ruff, Pylint und MyPy grün.
 - [ ] hassfest und HACS Validation grün.
 - [ ] Keine unbeabsichtigten Änderungen an `main`, API-Schlüsseln, UCR-IDs oder dem bisherigen Kalenderverhalten.
 
 ## 6. Reihenfolge, Status und Fertigstellung
 
-**Abhängigkeiten:** AP-01 → AP-02 / AP-03 → AP-04 / AP-05 → AP-06 / AP-07 → AP-08. AP-00 bis AP-05 sind implementiert. AP-06 ist mit 53 isolierten Tests geprüft, AP-07-Testfälle sind implementiert. Dokumentation in AP-08 ist ergänzt. Vollständige HA-/CI-Validierung, Praxistest, Upstream-PR und Review stehen aus.
+**Abhängigkeiten:** AP-01 → AP-02 / AP-03 → AP-04 / AP-05 → AP-06 / AP-07 → AP-08. AP-00 bis AP-07 sind implementiert und die vollständige HA-Pytest-Suite ist bestanden. Dokumentation in AP-08 ist ergänzt. Statische CI, hassfest/HACS, Praxistest, Upstream-PR und Review stehen aus.
 
 | Paket | Inhalt | Status |
 |---|---|---|
 | AP-00 | Fork und Arbeitsbranch | Erledigt; Upstream-Abgleich am 06.12.2026 |
 | AP-01 | Filtermodell und Semantik | Erledigt (45 isolierte Unit-Tests erfolgreich) |
-| AP-02 | Config-Entry-Migration & Version | Implementiert; 13 isolierte Tests erfolgreich, HA-Tests offen |
-| AP-03 | Config-Flow / Anlage neuer UCRs | Implementiert; 10 isolierte Tests erfolgreich, HA-Tests offen |
-| AP-04 | Options-Flow / UI | Implementiert; echte HA-Tests und UI-Praxistest offen |
-| AP-05 | Kalenderfilter | Implementiert; isolierte Entitätstests bestanden |
-| AP-06 | Kalender- und Status-Tests | 53 isolierte Tests bestanden; echte HA-Suite offen |
-| AP-07 | Konfigurations- und Migrationstests | Testfälle implementiert; vollständige HA-Ausführung offen |
-| AP-08 | Dokumentation, CI, Pull Request | Dokumentation und interner CI-Draft-PR vorhanden; CI/Praxistest und Upstream-PR offen |
+| AP-02 | Config-Entry-Migration & Version | Implementiert; HA-Tests bestanden |
+| AP-03 | Config-Flow / Anlage neuer UCRs | Implementiert; HA-Tests bestanden |
+| AP-04 | Options-Flow / UI | Implementiert; HA-Tests bestanden, UI-Praxistest offen |
+| AP-05 | Kalenderfilter | Implementiert; HA-Tests bestanden |
+| AP-06 | Kalender- und Status-Tests | Automatisiert bestanden; Praxistest in AP-08 offen |
+| AP-07 | Konfigurations- und Migrationstests | Automatisiert bestanden |
+| AP-08 | Dokumentation, CI, Pull Request | Pytest grün; statische CI, Praxistest und Upstream-PR offen |
 
 **Definition of Done:** Optionale Filter pro UCR, sichere Migration, unveränderte Standarddarstellung, vollständig dokumentierte und bestandene Tests/Checks, Pull Request gegen Upstream-`dev`.
