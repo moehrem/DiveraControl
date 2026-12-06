@@ -225,3 +225,41 @@ async def test_invalid_existing_relations_are_not_replaced(
     update.assert_not_called()
     reload.assert_not_called()
     assert entry.data[D_RELATIONS_KEY] == "invalid"
+
+
+@pytest.mark.asyncio
+async def test_invalid_incoming_relations_do_not_create_cluster(
+    hass: HomeAssistant,
+) -> None:
+    """Reject malformed incoming relation structures before persistence."""
+    flow = _flow(hass, {})
+    assert flow.final_entry is not None
+    flow.final_entry[D_RELATIONS_KEY] = "invalid"
+    with (
+        patch.object(flow, "_find_existing_cluster_entry", return_value=None),
+        patch.object(flow, "async_abort") as abort,
+        patch.object(flow, "async_create_entry") as create,
+    ):
+        await flow._upsert_cluster()
+
+    abort.assert_called_once_with(reason=ABORT_REASON_UNKNOWN_STEP)
+    create.assert_not_called()
+
+
+def test_duplicate_only_cluster_removed_from_candidates(
+    hass: HomeAssistant,
+) -> None:
+    """Remove candidate clusters containing only already configured UCRs."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=_cluster({"101": {D_ACCESSKEY: "old_key"}}),
+        unique_id="cluster1",
+    )
+    flow = _flow(hass, {})
+    flow.possible_entries = {
+        "cluster1": _cluster({101: {D_ACCESSKEY: "duplicate"}})
+    }
+    with patch.object(flow, "_find_existing_cluster_entry", return_value=entry):
+        flow._handle_duplicates()
+
+    assert flow.possible_entries == {}
