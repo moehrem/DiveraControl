@@ -4,7 +4,7 @@
 **Arbeitsbranch:** `feature/calendar-filters` (Basis: `dev`)  
 **Ziel für Pull Request:** [moehrem/DiveraControl](https://github.com/moehrem/DiveraControl), Branch `dev`  
 **Feature Request:** [moehrem/DiveraControl#180](https://github.com/moehrem/DiveraControl/issues/180)  
-**Stand:** 06.12.2026 · AP-01 bis AP-03 implementiert und isoliert getestet; HA-Integration und CI ausstehend
+**Stand:** 06.12.2026 · AP-01 bis AP-05 implementiert; Testfälle AP-06/AP-07 ergänzt; 53 isolierte Tests bestanden; CI und HA-Praxistest offen
 
 ## 1. Projektziel und Umfang
 
@@ -65,7 +65,7 @@ Die vorhandenen Cluster- und UCR-Daten bleiben erhalten; jede UCR erhält zusät
 - Konfiguration: Fehlende oder ungültige Einstellungen werden durch Standardwerte ersetzt. Gültige Statuscodes aus UI-Auswahlen (`"0"` bis `"3"`) werden in Ganzzahlen umgewandelt; Duplikate werden entfernt und eine bewusst leere Liste bleibt leer.
 - `participation = 2` wurde im persönlichen API-Test noch **nicht** verifiziert; deshalb vorerst nicht als empirisch bestätigt kennzeichnen.
 
-> Der Filtervertrag ist in `calendar_filters.py` und der Schlüssel `D_CALENDAR_FILTER` in `const.py` implementiert. Die Speicherung, Migration und Nutzung in der Kalenderentität erfolgen erst in den folgenden Arbeitspaketen.
+> Der Filtervertrag ist in `calendar_filters.py` implementiert; Speicherung pro UCR, Migration, Config-/Options-Flow und Anwendung in der bestehenden Kalenderentität sind umgesetzt. Die vollständige Home-Assistant-Validierung steht noch aus.
 
 ## 4. Arbeitspakete
 
@@ -122,49 +122,53 @@ Die vorhandenen Cluster- und UCR-Daten bleiben erhalten; jede UCR erhält zusät
 
 **Tests (06.12.2026):** 10/10 isolierte pytest-Tests unter Python 3.13.5 erfolgreich (0,05 s). Die relevanten Methodenausschnitte von `config_flow.py` und die verwendeten Default-Helfer wurden unverändert aus GitHub übernommen und per FNV-1a-Prüfsumme abgeglichen (`3b1fc914`, `26a0cde5`). Home-Assistant-Objekte, Persistierung und Reload wurden simuliert. Zehn entsprechende Testfälle für die echte Home-Assistant-Umgebung sind in `tests/test_config_flow_calendar_filters.py` ergänzt; diese wurden hier mangels HA-Abhängigkeiten und Python 3.14 nicht ausgeführt. Vollständige HA-/CI-Validierung steht weiterhin aus.
 
-### AP-04 · Home-Assistant-Options-Flow pro UCR
+### AP-04 · Home-Assistant-Options-Flow pro UCR — implementiert
 **Dateien:** `options_flow.py`, `schemas.py`, `translations/de.json`, `translations/en.json`
 
-- [ ] In der bestehenden Benutzer-Auswahl den passenden UCR-Kontext beibehalten.
-- [ ] Einen Schritt „Kalenderfilter“ für den ausgewählten Benutzer ergänzen.
-- [ ] Adressierungsmodus als Auswahlfeld und Teilnahmestatus als echte Mehrfachauswahl/Checkboxen bereitstellen.
-- [ ] „Keine Antwort möglich“ separat konfigurieren; bei deaktiviertem Statusfilter bleibt dieser Wert ohne Filterwirkung.
-- [ ] Gespeicherte Werte beim erneuten Öffnen korrekt vorbelegen.
-- [ ] Änderungen nur unter `config_entry.data["user_cluster_relations"][ucr_id]` persistieren.
-- [ ] Nur die ausgewählte UCR ersetzen; andere UCRs sowie API-Keys erhalten.
-- [ ] Bestehenden Reload-/Update-Ablauf der Integration nutzen.
-- [ ] Übersetzungen und Home-Assistant-Formularvalidierung ergänzen.
+- [x] In der bestehenden Benutzer-Auswahl den passenden UCR-Kontext beibehalten.
+- [x] Einen Schritt „Kalenderfilter“ für den ausgewählten Benutzer ergänzen.
+- [x] Adressierungsmodus als Auswahlfeld und Teilnahmestatus als echte Mehrfachauswahl/Checkboxen bereitstellen.
+- [x] „Keine Antwort möglich“ separat konfigurieren; bei deaktiviertem Statusfilter bleibt dieser Wert ohne Filterwirkung.
+- [x] Gespeicherte Werte beim erneuten Öffnen korrekt vorbelegen.
+- [x] Änderungen nur unter `config_entry.data["user_cluster_relations"][ucr_id]` persistieren.
+- [x] Nur die ausgewählte UCR ersetzen; andere UCRs sowie API-Keys erhalten.
+- [x] Bestehenden Reload-/Update-Ablauf der Integration nutzen.
+- [x] Übersetzungen und Home-Assistant-Formularvalidierung ergänzen.
 
 **Akzeptanz:** Die Einstellungen lassen sich im UI speichern, wieder öffnen und für verschiedene UCRs separat ändern.
 
-### AP-05 · Filter in der vorhandenen Kalenderentität
+**Implementierung:** Separater Menüpunkt „Kalenderfilter“, Wiederverwendung des bestehenden UCR-Auswahlformulars, ein Adressierungs-Selector, Mehrfachauswahl des Teilnahmestatus, Aktivierung und Option für Termine ohne Antwortmöglichkeit. Validierte Selektorwerte werden als kanonische Integer-Status gespeichert. Nur die ausgewählte UCR wird aktualisiert; vorhandene weitere Daten, andere Benutzer und vorhandene `config_entry.options` werden erhalten. Reload nur bei geänderten Filtern. Deutsche und englische Übersetzungen vorhanden. UI-Praxistest und echte HA-Tests offen.
+
+### AP-05 · Filter in der vorhandenen Kalenderentität — implementiert
 **Dateien:** `calendar_entity.py`, ggf. `coordinator.py` nur zum **Lesen** bestehender UCR-Daten
 
-- [ ] Filterkonfiguration der aktuellen `coordinator.ucr_id` lesen.
-- [ ] Vor dem Anfügen in `update_events()` die zentrale Filterfunktion anwenden.
-- [ ] `event` (nächster Termin) und `async_get_events()` müssen dieselben gefilterten Daten verwenden.
-- [ ] Änderungen nach Coordinator-Refresh bzw. Options-Reload übernehmen.
-- [ ] Termin-ID, Zeit, Beschreibung und Ort nicht unnötig verändern.
-- [ ] Keine neue Kalenderentität erstellen, keine zusätzlichen API-Aufrufe.
+- [x] Filterkonfiguration der aktuellen `coordinator.ucr_id` lesen.
+- [x] Vor dem Anfügen in `update_events()` die zentrale Filterfunktion anwenden.
+- [x] `event` (nächster Termin) und `async_get_events()` müssen dieselben gefilterten Daten verwenden.
+- [x] Änderungen nach Coordinator-Refresh bzw. Options-Reload übernehmen.
+- [x] Termin-ID, Zeit, Beschreibung und Ort nicht unnötig verändern.
+- [x] Keine neue Kalenderentität erstellen, keine zusätzlichen API-Aufrufe.
 
 **Akzeptanz:** Ausgewählte Filter gelten konsistent für Kalenderansicht und Automationen; ohne Filter bleibt das frühere Verhalten erhalten.
 
-### AP-06 · Kalender- und API-Daten-Tests
+**Implementierung:** Die Kalenderentität lädt ihre UCR-Konfiguration bei der Verarbeitung von Terminen und nutzt `should_include_event()` für den bestehenden Terminbestand. Die beim Setup bereits geladenen Coordinator-Daten werden sofort verarbeitet. Der nächste Termin und die Zeitraumabfrage nutzen dieselbe gefilterte Liste. Keine zusätzlichen API-Aufrufe oder neuen Entitäten.
+
+### AP-06 · Kalender- und API-Daten-Tests — isoliert bestanden
 **Dateien:** `tests/test_calendar.py`, `tests/test_calendar_filters.py`, anonymisierte Fixtures
 
-**Zwischenstand:** Die isolierte Filterlogik ist bereits mit 45 Tests geprüft (AP-01). Die Integrationstests der Kalenderentität und die Ausführung im vollständigen Home-Assistant-Testsystem sind weiterhin offen.
+**Zwischenstand (06.12.2026):** 53/53 pytest-Tests unter Python 3.13.5 bestanden: 45 Filter-Unit-Tests und 8 Kalenderentitäts-Tests. Quell- und Testdateien mit Git-Blob-SHAs abgeglichen. Der isolierte Lauf verwendet simulierte HA-Klassen, Coordinator und Datumsfunktionen; die echte HA-Testumgebung und Python 3.14 fehlen. Die vollständige HA-Suite ist nicht als bestanden zu werten.
 
-- [ ] Standardmodus ohne Filter übernimmt alle bisherigen gültigen Termine.
-- [ ] Adressierungsmodi `all`, `true` und `false` einzeln testen.
-- [ ] Statuswerte `0`, `1`, `2`, `3` einzeln testen.
-- [ ] Kombination `0 + 1` zeigt unbestätigte und zugesagte Termine; `3` wird ausgeblendet.
-- [ ] `answerable = false` separat testen, insbesondere wenn `participation = 0`.
-- [ ] AND-Kombination aus Adressierung und Statusfilter prüfen.
-- [ ] Keine Antwortmöglichkeit + nicht adressiert wird durch aktivierten persönlichen Hauptfilter ausgeschlossen.
-- [ ] Fehlende/unerwartete Statusfelder und unbekannte Statuswerte prüfen.
-- [ ] Mehrere gleichzeitige Termine und Terminüberschneidungen prüfen.
-- [ ] `event`, `async_get_events()` und Updates zeigen dasselbe Filterverhalten.
-- [ ] Bestehende `tests/test_calendar.py` bleiben erfolgreich.
+- [x] Standardmodus ohne Filter übernimmt alle bisherigen gültigen Termine.
+- [x] Adressierungsmodi `all`, `true` und `false` einzeln testen.
+- [x] Statuswerte `0`, `1`, `2`, `3` einzeln testen.
+- [x] Kombination `0 + 1` zeigt unbestätigte und zugesagte Termine; `3` wird ausgeblendet.
+- [x] `answerable = false` separat testen, insbesondere wenn `participation = 0`.
+- [x] AND-Kombination aus Adressierung und Statusfilter prüfen.
+- [x] Keine Antwortmöglichkeit + nicht adressiert wird durch aktivierten persönlichen Hauptfilter ausgeschlossen.
+- [x] Fehlende/unerwartete Statusfelder und unbekannte Statuswerte prüfen.
+- [x] Mehrere gleichzeitige Termine und Terminüberschneidungen prüfen.
+- [x] `event`, `async_get_events()` und Updates zeigen dasselbe Filterverhalten.
+- [x] Bestehende `tests/test_calendar.py` bleiben erfolgreich.
 
 **Bekannte anonymisierte Referenzfälle (ohne Betreff/Inhalt):**
 
@@ -177,29 +181,33 @@ Die vorhandenen Cluster- und UCR-Daten bleiben erhalten; jede UCR erhält zusät
 
 Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbezogenen Daten oder API-Schlüssel in Tests/Commits aufnehmen.
 
-### AP-07 · Config-Flow-, Options-Flow- und Migrationstests
+- [ ] Vollständige Wiederholung mit echter Home-Assistant-Testumgebung / CI und Praxistest.
+
+### AP-07 · Config-Flow-, Options-Flow- und Migrationstests — Testfälle implementiert
 **Dateien:** `tests/test_init.py`, weitere neue/erweiterte Tests unter `tests/`
 
-**Zwischenstand:** Migrationstests für die bestehenden Versionen 2.0/2.1/2.2, mehrere UCRs, wiederholte Migration und den alten Upgrade-Pfad sind im Repository ergänzt. 13 isolierte Migrationstests mit Mock-Umgebung bestanden. In AP-03 wurden zusätzlich 10 isolierte Config-Flow-Tests bestanden und entsprechende HA-Testfälle ergänzt. Die Options-Flow-Tests und die Ausführung der vollständigen HA-Tests bleiben offen.
+**Zwischenstand:** Die Migrationstests und Config-Flow-Tests aus AP-02/AP-03 sind vorhanden. In `tests/test_options_flow_calendar_filters.py` sind 7 zusätzliche Tests für Menü, Speichern, UCR-Isolation, Vorbelegung, unveränderte Konfiguration, ungültige Auswahl und leere Mehrfachauswahl ergänzt. Der Reload-/Entitätsfall ist in `tests/test_calendar.py` isoliert geprüft. Die neuen Options-Flow-Tests und die gesamte HA-Testsuite müssen unter der echten HA-Umgebung ausgeführt werden.
 
-- [ ] Migration von bestehender Konfiguration ohne `calendar_filter` (eine UCR).
-- [ ] Migration mit mehreren UCRs und unterschiedlichen bestehenden Zusatzdaten.
-- [ ] Wiederholte Migration erhält bereits gesetzte Filterwerte (Idempotenz).
-- [ ] Historischer Upgrade-Pfad über vorhandene ältere Schema-Versionen wird nicht beschädigt.
-- [ ] Neuer Config-Flow setzt korrekte Standardwerte.
-- [ ] Weitere UCR ergänzen: bestehende Filter/Accesskeys bleiben erhalten.
-- [ ] Options-Flow speichert Auswahl für UCR A; UCR B bleibt unverändert.
-- [ ] Wiederöffnen des Options-Flows lädt gespeicherte Einstellungen.
-- [ ] Ungültige Eingaben werden abgefangen; Filterkonfiguration beschädigt nicht den Cluster.
-- [ ] Reload aktualisiert das Kalenderergebnis, ohne Duplikate oder neue Entitäts-IDs.
+- [x] Migration von bestehender Konfiguration ohne `calendar_filter` (eine UCR).
+- [x] Migration mit mehreren UCRs und unterschiedlichen bestehenden Zusatzdaten.
+- [x] Wiederholte Migration erhält bereits gesetzte Filterwerte (Idempotenz).
+- [x] Historischer Upgrade-Pfad über vorhandene ältere Schema-Versionen wird nicht beschädigt.
+- [x] Neuer Config-Flow setzt korrekte Standardwerte.
+- [x] Weitere UCR ergänzen: bestehende Filter/Accesskeys bleiben erhalten.
+- [x] Options-Flow speichert Auswahl für UCR A; UCR B bleibt unverändert.
+- [x] Wiederöffnen des Options-Flows lädt gespeicherte Einstellungen.
+- [x] Ungültige Eingaben werden abgefangen; Filterkonfiguration beschädigt nicht den Cluster.
+- [x] Reload aktualisiert das Kalenderergebnis, ohne Duplikate oder neue Entitäts-IDs.
 
 **Akzeptanz:** Rückwärtskompatibilität, Datenintegrität und UCR-Isolation sind automatisiert nachgewiesen.
 
-### AP-08 · Dokumentation, Repository-CI und Pull Request
+- [ ] Alle Config-/Options-Flow- und Migrationstests in der echten HA-Testsuite erfolgreich ausführen.
+
+### AP-08 · Dokumentation, Repository-CI und Pull Request — begonnen
 **Dateien:** `README.md`, `README.en.md` sofern passend; PR-Beschreibung
 
-- [ ] Bedienung, Default-Verhalten und Beispiele dokumentieren.
-- [ ] Keine geheimen Zugangsdaten oder realen Teilnehmer-/Termininhalte einchecken.
+- [x] Bedienung, Default-Verhalten und Beispiele in `README.md` und `README.en.md` dokumentieren.
+- [x] Neue Testdaten verwenden ausschließlich synthetische Zugangsdaten und Termininhalte.
 - [ ] Formatierung, Linting, Typprüfung und gesamte Testsuite erfolgreich ausführen.
 - [ ] GitHub Actions `HomeAssistant Tests` und `HomeAssistant CI` beim PR prüfen.
 - [ ] PR nur von `Bhomas86:feature/calendar-filters` nach `moehrem:dev` erstellen.
@@ -207,6 +215,17 @@ Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbe
 - [ ] Feedback des Maintainers bearbeiten; erst nach grünem CI und Review als abgeschlossen markieren.
 
 **Akzeptanz:** Reproduzierbar getesteter PR, vollständige Dokumentation und keine Regressionen.
+
+**CI:** Interner [Draft-PR #1 im eigenen Fork](https://github.com/Bhomas86/DiveraControl/pull/1) gegen dessen `dev` dient ausschließlich der Testausführung. Nicht mergen und nicht mit dem späteren Upstream-PR verwechseln. GitHub meldete beim Abruf bisher keine Workflow-Runs. Die Aktivierung/Verfügbarkeit der Actions im Fork muss geprüft werden. Der Beitrag an moehrem bleibt bis zur erfolgreichen Validierung offen.
+
+**Manuelle Abnahme (isolierte HA-Testinstanz, erst nach CI):**
+
+- [ ] Bestehenden Config-Entry von Version 2.2.0 aktualisieren; keine neue Anmeldung erforderlich, Kalender ohne Filter unverändert.
+- [ ] Optionen → Kalenderfilter öffnen, UCR auswählen; Adressierungsmodus und Mehrfachauswahl prüfen.
+- [ ] Nur persönlich adressiert + Status 0/1, ohne Antwortmöglichkeit aus: nur persönlich adressierte offene/zugesagte Termine sichtbar.
+- [ ] Filter einzeln umschalten, abspeichern, erneut öffnen; Persistierung und Kalender prüfen.
+- [ ] Filter deaktivieren und bisherige Kalenderliste wiederherstellen.
+- [ ] HA-Protokoll auf Fehler prüfen, vorhandene Entitäts-ID und andere UCRs kontrollieren. Keine vertraulichen Kalenderdaten oder API-Schlüssel posten.
 
 ## 5. Vorhandene Test- und Qualitätsprüfungen im Repository
 
@@ -234,7 +253,7 @@ mypy custom_components/diveracontrol
 
 ## 6. Reihenfolge, Status und Fertigstellung
 
-**Abhängigkeiten:** AP-01 → AP-02 / AP-03 → AP-04 / AP-05 → AP-06 / AP-07 → AP-08. AP-00 und AP-01 sind abgeschlossen; AP-02 und AP-03 sind implementiert und isoliert getestet. AP-06 und AP-07 wurden begonnen; AP-04, AP-05 und AP-08 sind offen. Die vollständige HA-/CI-Validierung steht weiterhin aus.
+**Abhängigkeiten:** AP-01 → AP-02 / AP-03 → AP-04 / AP-05 → AP-06 / AP-07 → AP-08. AP-00 bis AP-05 sind implementiert. AP-06 ist mit 53 isolierten Tests geprüft, AP-07-Testfälle sind implementiert. Dokumentation in AP-08 ist ergänzt. Vollständige HA-/CI-Validierung, Praxistest, Upstream-PR und Review stehen aus.
 
 | Paket | Inhalt | Status |
 |---|---|---|
@@ -242,10 +261,10 @@ mypy custom_components/diveracontrol
 | AP-01 | Filtermodell und Semantik | Erledigt (45 isolierte Unit-Tests erfolgreich) |
 | AP-02 | Config-Entry-Migration & Version | Implementiert; 13 isolierte Tests erfolgreich, HA-Tests offen |
 | AP-03 | Config-Flow / Anlage neuer UCRs | Implementiert; 10 isolierte Tests erfolgreich, HA-Tests offen |
-| AP-04 | Options-Flow / UI | Offen |
-| AP-05 | Kalenderfilter | Offen |
-| AP-06 | Kalender- und Status-Tests | Begonnen; Entitäts- und HA-Integrationstests offen |
-| AP-07 | Konfigurations- und Migrationstests | Begonnen; Migration/Config-Flow isoliert getestet, Options-Flow und HA-Ausführung offen |
-| AP-08 | Dokumentation, CI, Pull Request | Offen |
+| AP-04 | Options-Flow / UI | Implementiert; echte HA-Tests und UI-Praxistest offen |
+| AP-05 | Kalenderfilter | Implementiert; isolierte Entitätstests bestanden |
+| AP-06 | Kalender- und Status-Tests | 53 isolierte Tests bestanden; echte HA-Suite offen |
+| AP-07 | Konfigurations- und Migrationstests | Testfälle implementiert; vollständige HA-Ausführung offen |
+| AP-08 | Dokumentation, CI, Pull Request | Dokumentation und interner CI-Draft-PR vorhanden; CI/Praxistest und Upstream-PR offen |
 
 **Definition of Done:** Optionale Filter pro UCR, sichere Migration, unveränderte Standarddarstellung, vollständig dokumentierte und bestandene Tests/Checks, Pull Request gegen Upstream-`dev`.
