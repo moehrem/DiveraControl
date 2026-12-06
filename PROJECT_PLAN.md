@@ -216,7 +216,7 @@ Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbe
 
 **Akzeptanz:** Reproduzierbar getesteter PR, vollständige Dokumentation und keine Regressionen.
 
-**CI:** Interner [Draft-PR #1 im eigenen Fork](https://github.com/Bhomas86/DiveraControl/pull/1) gegen dessen `dev` dient ausschließlich der Testausführung. Nicht mergen und nicht mit dem späteren Upstream-PR verwechseln. GitHub meldete beim Abruf bisher keine Workflow-Runs. Die Aktivierung/Verfügbarkeit der Actions im Fork muss geprüft werden. Der Beitrag an moehrem bleibt bis zur erfolgreichen Validierung offen.
+**CI:** Interner [Draft-PR #1 im eigenen Fork](https://github.com/Bhomas86/DiveraControl/pull/1) gegen dessen `dev` dient ausschließlich der Testausführung. Nicht mergen und nicht mit dem späteren Upstream-PR verwechseln. GitHub Actions wurden am 06.12.2026 durch den Repository-Inhaber aktiviert. Dieser Dokumentationscommit stößt die CI-Prüfungen im internen Draft-PR erneut an. Ergebnisse stehen noch aus. Der Beitrag an moehrem bleibt bis zur erfolgreichen Validierung offen.
 
 **Manuelle Abnahme (isolierte HA-Testinstanz, erst nach CI):**
 
