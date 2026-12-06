@@ -691,6 +691,7 @@ class TestMigrations:
         entry.add_to_hass(hass)
         assert await async_migrate_entry(hass, entry) is True
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("old_minor", [0, 1, 2])
     async def test_async_migrate_entry_v2_3_0(
         self, hass: HomeAssistant, old_minor: int
@@ -714,7 +715,9 @@ class TestMigrations:
 
         with (
             patch("custom_components.diveracontrol.DiveraAPIClient") as api,
-            patch("custom_components.diveracontrol._remove_old_entity_entries") as clear,
+            patch(
+                "custom_components.diveracontrol._remove_old_entity_entries"
+            ) as clear,
         ):
             assert await async_migrate_entry(hass, entry)
             api.assert_not_called()
@@ -733,6 +736,7 @@ class TestMigrations:
         }
         assert D_CALENDAR_FILTER not in relation
 
+    @pytest.mark.asyncio
     async def test_async_migrate_entry_v2_3_0_preserves_filters(
         self, hass: HomeAssistant
     ) -> None:
@@ -782,20 +786,22 @@ class TestMigrations:
             assert await async_migrate_entry(hass, entry)
             update.assert_not_called()
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [None, "invalid", [], 42])
     async def test_async_migrate_entry_v2_3_0_invalid_relations(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, value: object
     ) -> None:
         """Preserve malformed relation data rather than silently deleting it."""
         entry = MockConfigEntry(
             domain=DOMAIN,
-            data={D_RELATIONS_KEY: "invalid"},
+            data={D_RELATIONS_KEY: value},
             version=2,
             minor_version=2,
         )
         entry.add_to_hass(hass)
 
         assert await async_migrate_entry(hass, entry)
-        assert entry.data[D_RELATIONS_KEY] == "invalid"
+        assert entry.data[D_RELATIONS_KEY] == value
         assert entry.minor_version == MINOR_VERSION
 
     @pytest.mark.asyncio
