@@ -268,4 +268,4 @@ class DiveraControlOptionsFlow(OptionsFlow):
             )
             await self.hass.config_entries.async_reload(self._config_entry.entry_id)
 
-        return self.async_create_entry(title="", data={})
+        return self.async_create_entry(title="", data=dict(self._config_entry.options))
