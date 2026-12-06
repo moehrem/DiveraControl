@@ -182,9 +182,7 @@ async def test_empty_status_selection_is_persisted(hass: HomeAssistant) -> None:
         patch.object(hass.config_entries, "async_reload", new_callable=AsyncMock),
     ):
         await flow.async_step_calendar_filter({**_selection(), "participation": []})
-    assert (
-        entry.data[D_RELATIONS_KEY]["101"][D_CALENDAR_FILTER]["participation"] == []
-    )
+    assert entry.data[D_RELATIONS_KEY]["101"][D_CALENDAR_FILTER]["participation"] == []
 
 
 def test_filter_schema_defaults_and_invalid_addressing() -> None:
