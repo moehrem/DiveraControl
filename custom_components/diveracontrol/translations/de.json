@@ -63,7 +63,8 @@
   },
   "options": {
     "abort": {
-      "no_ucr": "Für diese Einheit sind keine Nutzer verfügbar."
+      "no_ucr": "Für diese Einheit sind keine Nutzer verfügbar.",
+      "unknown_step": "Der ausgewählte Benutzer ist nicht mehr verfügbar."
     },
     "step": {
       "init": {
@@ -71,7 +72,8 @@
         "description": "Wähle aus, welche Einstellungen für {cluster_name} neu konfiguriert werden sollen.",
         "menu_options": {
           "cluster_settings": "Einheitseinstellungen",
-          "user_select": "Benutzereinstellungen"
+          "user_select": "Benutzereinstellungen",
+          "calendar_filter_select": "Kalenderfilter"
         }
       },
       "cluster_settings": {
@@ -96,7 +98,31 @@
         "data": {
           "accesskey": "API-Schlüssel"
         }
+      },
+      "calendar_filter_select": {
+        "title": "Kalenderfilter für {cluster_name}",
+        "description": "Wähle den Benutzer aus, dessen Kalender gefiltert werden soll.",
+        "data": {
+          "ucr_id": "Benutzer"
+        }
+      },
+      "calendar_filter": {
+        "title": "Kalenderfilter für {username}",
+        "description": "Die Filter gelten nur für diesen Benutzer in {cluster_name}. Ohne aktivierten Teilnahmestatusfilter werden alle Antwortzustände angezeigt. Änderungen werden nach dem Speichern durch Neuladen der Integration übernommen.",
+        "data": {
+          "addressed": "Persönliche Adressierung",
+          "participation_enabled": "Teilnahmestatusfilter aktivieren",
+          "participation": "Teilnahmestatus anzeigen",
+          "include_not_answerable": "Termine ohne Antwortmöglichkeit anzeigen"
+        },
+        "data_description": {
+          "participation": "Mehrfachauswahl. Wirkt nur bei aktiviertem Teilnahmestatusfilter.",
+          "include_not_answerable": "Wirkt nur bei aktiviertem Teilnahmestatusfilter."
+        }
       }
+    },
+    "error": {
+      "invalid_calendar_filter": "Ungültige Kalenderfilter. Bitte prüfe die Auswahl."
     }
   },
   "issues": {
@@ -176,6 +202,21 @@
         "0": "Nur für Autor sichtbar",
         "1": "Für alle mit Schreibrechten",
         "2": "Für alle Teilnehmer"
+      }
+    },
+    "calendar_addressed_options": {
+      "options": {
+        "all": "Alle Termine",
+        "true": "Nur persönlich adressierte Termine",
+        "false": "Nur nicht adressierte Termine"
+      }
+    },
+    "calendar_participation_options": {
+      "options": {
+        "0": "Noch keine Rückmeldung",
+        "1": "Zugesagt",
+        "2": "Unsicher",
+        "3": "Abgesagt"
       }
     }
   },
@@ -268,11 +309,21 @@
     }
   },
   "exceptions": {
-    "api_connect_failed": {"message": "Verbindung zur Divera API fehlgeschlagen ({method} {url}): {details}"},
-    "api_timeout": {"message": "Zeitüberschreitung bei Verbindung zur Divera API ({method} {url}) nach {attempts} Versuchen. Prüfe die Netzwerkverbindung oder erhöhe das Timeout."},
-    "api_invalid_credentials": {"message": "Ungültige Zugangsdaten (HTTP {status})"},
-    "api_unavailable": {"message": "Divera API nicht verfügbar (HTTP {status})"},
-    "api_http_error": {"message": "Divera API Fehler (HTTP {status}): {message}"},
+    "api_connect_failed": {
+      "message": "Verbindung zur Divera API fehlgeschlagen ({method} {url}): {details}"
+    },
+    "api_timeout": {
+      "message": "Zeitüberschreitung bei Verbindung zur Divera API ({method} {url}) nach {attempts} Versuchen. Prüfe die Netzwerkverbindung oder erhöhe das Timeout."
+    },
+    "api_invalid_credentials": {
+      "message": "Ungültige Zugangsdaten (HTTP {status})"
+    },
+    "api_unavailable": {
+      "message": "Divera API nicht verfügbar (HTTP {status})"
+    },
+    "api_http_error": {
+      "message": "Divera API Fehler (HTTP {status}): {message}"
+    },
     "no_device_id": {
       "message": "Keine Geräte-ID angegeben, bitte wähle ein Gerät aus."
     },
