@@ -187,7 +187,6 @@ class DiveraControlOptionsFlow(OptionsFlow):
         await self.hass.config_entries.async_reload(self._config_entry.entry_id)
         return self.async_create_entry(title="", data={})
 
-
     async def async_step_calendar_filter_select(
         self,
         user_input: dict[str, Any] | None = None,
@@ -218,9 +217,7 @@ class DiveraControlOptionsFlow(OptionsFlow):
 
         # Keep the original keys and every other relation unchanged.
         selected_key = next(
-            (
-                key for key in relations if str(key) == self._selected_ucr_id
-            ),
+            (key for key in relations if str(key) == self._selected_ucr_id),
             None,
         )
         selected_relation = relations.get(selected_key)
