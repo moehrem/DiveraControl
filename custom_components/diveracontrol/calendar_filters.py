@@ -47,9 +47,7 @@ def normalize_calendar_filter(settings: object = None) -> CalendarFilter:
         "participation_enabled": enabled if isinstance(enabled, bool) else False,
         "participation": statuses,
         "include_not_answerable": (
-            include_not_answerable
-            if isinstance(include_not_answerable, bool)
-            else True
+            include_not_answerable if isinstance(include_not_answerable, bool) else True
         ),
     }
 
@@ -80,9 +78,7 @@ def _matches_addressing(event: Mapping[str, Any], addressed: str) -> bool:
     return actual is (addressed == "true")
 
 
-def _matches_participation(
-    event: Mapping[str, Any], filters: CalendarFilter
-) -> bool:
+def _matches_participation(event: Mapping[str, Any], filters: CalendarFilter) -> bool:
     """Match answerability and status as separate cases."""
     if not filters["participation_enabled"]:
         return True
