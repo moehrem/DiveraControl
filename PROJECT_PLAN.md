@@ -4,7 +4,7 @@
 **Arbeitsbranch:** `feature/calendar-filters` (Basis: `dev`)  
 **Ziel für Pull Request:** [moehrem/DiveraControl](https://github.com/moehrem/DiveraControl), Branch `dev`  
 **Feature Request:** [moehrem/DiveraControl#180](https://github.com/moehrem/DiveraControl/issues/180)  
-**Stand:** 06.12.2026 · AP-00 bis AP-07 implementiert; alle automatisierten Tests und CI-Prüfungen bestanden; AP-08: Praxistest und Upstream-PR offen
+**Stand:** 07.12.2026 · AP-00 bis AP-07 abgeschlossen; alle automatisierten Prüfungen und 12/12 manuelle Abnahmetests bestanden; AP-08: Upstream-PR und Maintainer-Review
 
 ## 1. Projektziel und Umfang
 
@@ -24,12 +24,12 @@ Filter für die über `GET /api/v2/pull/all` bereitgestellten Datensätze in `da
 
 Die folgenden Anforderungen stammen aus [Kommentar zu Issue #180](https://github.com/moehrem/DiveraControl/issues/180#issuecomment-7131950035):
 
-- [ ] Änderungen ausschließlich im **eigenen Fork** entwickeln und den PR gegen **`moehrem:dev`**, nicht gegen `main`, richten.
-- [ ] Alle Kalenderfilter **optional** gestalten.
-- [ ] Einstellungen **pro UCR** in `config_entry.data["user_cluster_relations"]` speichern, **nicht** in `config_entry.options`.
-- [ ] **Minor-Version des Config-Entry-Schemas** erhöhen; die im Projekt vorhandene Kopplung an die Manifestversion beachten.
-- [ ] **Migration in `custom_components/diveracontrol/__init__.py` / `async_migrate_entry`** implementieren.
-- [ ] **`config_flow.py` und `options_flow.py`** an die erweiterte UCR-Struktur anpassen.
+- [ ] Änderungen ausschließlich im **eigenen Fork** entwickeln und den PR gegen **`moehrem:dev`**, nicht gegen `main`, richten. Entwicklung abgeschlossen; PR-Erstellung steht an.
+- [x] Alle Kalenderfilter **optional** gestalten.
+- [x] Einstellungen **pro UCR** in `config_entry.data["user_cluster_relations"]` speichern, **nicht** in `config_entry.options`.
+- [x] **Minor-Version des Config-Entry-Schemas** erhöhen; die im Projekt vorhandene Kopplung an die Manifestversion beachten.
+- [x] **Migration in `custom_components/diveracontrol/__init__.py` / `async_migrate_entry`** implementieren.
+- [x] **`config_flow.py` und `options_flow.py`** an die erweiterte UCR-Struktur anpassen.
 
 Der Maintainer hat keine konkrete Testfallliste vorgeschrieben. Die nachfolgenden Testfälle sind die **technischen Abnahmetests dieses Arbeitsplans**; die CI-Prüfungen in Abschnitt 5 sind bereits im Repository vorhanden.
 
@@ -182,7 +182,7 @@ Die vorhandenen Cluster- und UCR-Daten bleiben erhalten; jede UCR erhält zusät
 Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbezogenen Daten oder API-Schlüssel in Tests/Commits aufnehmen.
 
 - [x] Vollständige Wiederholung in der HA-Testumgebung: 377/377 Tests bestanden (siehe AP-08).
-- [ ] Manuelle Abnahme am realen DIVERA-Kalender (AP-08).
+- [x] Manuelle Abnahme am realen DIVERA-Kalender (AP-08): 12/12 bestanden.
 
 ### AP-07 · Config-Flow-, Options-Flow- und Migrationstests — automatisiert bestanden
 **Dateien:** `tests/test_init.py`, weitere neue/erweiterte Tests unter `tests/`
@@ -211,7 +211,7 @@ Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbe
 - [x] Neue Testdaten verwenden ausschließlich synthetische Zugangsdaten und Termininhalte.
 - [x] Formatierung, Linting, Typprüfung und gesamte Testsuite erfolgreich ausgeführt (CI #6, Tests #8).
 - [x] GitHub Actions `HomeAssistant Tests` und `HomeAssistant CI` beim internen Draft-PR geprüft; beide erfolgreich.
-- [ ] PR nur von `Bhomas86:feature/calendar-filters` nach `moehrem:dev` erstellen.
+- [ ] PR von einem aus `feature/calendar-filters` abgeleiteten Beitragsbranch `contrib/calendar-filters` nach `moehrem:dev` erstellen. Die interne Projektdatei bleibt im Arbeitsbranch; der Upstream-Diff enthält nur Integration, Tests und Benutzerdokumentation.
 - [ ] Auf Issue [#180](https://github.com/moehrem/DiveraControl/issues/180) verweisen, Migration und neue Optionen nachvollziehbar erläutern.
 - [ ] Feedback des Maintainers bearbeiten; erst nach grünem CI und Review als abgeschlossen markieren.
 
@@ -231,12 +231,15 @@ Die Referenzfälle sind durch lokale API-Auswertung bestätigt; keine personenbe
 
 - [x] Migration auf Schema 2.3 und Übernahme der UCR bestätigt.
 - [x] Standardwert `all`, Speichern von `true` und sichtbare Filterwirkung bestätigt.
-- [ ] Bestehenden Config-Entry von Version 2.2.0 aktualisieren; keine neue Anmeldung erforderlich, Kalender ohne Filter unverändert.
-- [ ] Optionen → Kalenderfilter öffnen, UCR auswählen; Adressierungsmodus und Mehrfachauswahl prüfen.
-- [ ] Nur persönlich adressiert + Status 0/1, ohne Antwortmöglichkeit aus: nur persönlich adressierte offene/zugesagte Termine sichtbar.
-- [ ] Filter einzeln umschalten, abspeichern, erneut öffnen; Persistierung und Kalender prüfen.
-- [ ] Filter deaktivieren und bisherige Kalenderliste wiederherstellen.
-- [ ] HA-Protokoll auf Fehler prüfen, vorhandene Entitäts-ID und andere UCRs kontrollieren. Keine vertraulichen Kalenderdaten oder API-Schlüssel posten.
+- [x] Bestehenden Config-Entry von Version 2.2.0 aktualisieren; Standardkonfiguration übernommen und Kalender ohne Filter unverändert.
+- [x] Optionen → Kalenderfilter öffnen; Adressierungsmodi und Mehrfachauswahl geprüft.
+- [x] Teilnahmestatus einzeln und kombiniert, leere Auswahl sowie Termine ohne Antwortmöglichkeit geprüft.
+- [x] Filter speichern, Neustart und Persistierung geprüft.
+- [x] Filter deaktivieren und bisherige Kalenderliste wiederherstellen.
+- [x] HA-Protokoll: laut Betreiber und Screenshot keine neuen Probleme.
+- Weitere UCRs und unveränderte Entitäts-IDs sind automatisiert geprüft; im Praxistest war nur eine UCR vorhanden, ein separater Vorher-/Nachher-ID-Abgleich wurde nicht dokumentiert. Status 2 bleibt ohne gesonderten realen Referenzfall; automatisiert getestet.
+
+**Abnahme 07.12.2026:** Alle zwölf vom Betreiber ausgeführten Tests bestanden. Keine realen Termininhalte, Zugangsdaten oder privaten Infrastrukturangaben werden im Upstream-PR veröffentlicht. Der getestete Programmstand `5b2c87bde0acf6a463123997006611e7503dda15` unterscheidet sich vom aktuellen Arbeitsbranch `92ef4eaf789cb48170ab046c77c7098c69836fab` ausschließlich durch diese interne Projektdatei; beide Workflows sind auch auf letzterem Commit grün ([Tests](https://github.com/Bhomas86/DiveraControl/actions/runs/47711759903), [CI](https://github.com/Bhomas86/DiveraControl/actions/runs/47711759915)). Upstream-Abgleich: 0 Commits hinter `moehrem:dev`.
 
 ## 5. Vorhandene Test- und Qualitätsprüfungen im Repository
 
@@ -264,7 +267,7 @@ mypy custom_components/diveracontrol
 
 ## 6. Reihenfolge, Status und Fertigstellung
 
-**Abhängigkeiten:** AP-01 → AP-02 / AP-03 → AP-04 / AP-05 → AP-06 / AP-07 → AP-08. AP-00 bis AP-07 sind implementiert und die vollständige HA-Pytest-Suite ist bestanden. Dokumentation in AP-08 ist ergänzt. Alle statischen CI-Prüfungen sowie hassfest/HACS sind bestanden. Praxistest, Upstream-PR und Review stehen aus.
+**Abhängigkeiten:** AP-01 → AP-02 / AP-03 → AP-04 / AP-05 → AP-06 / AP-07 → AP-08. AP-00 bis AP-07 sind implementiert und die vollständige HA-Pytest-Suite ist bestanden. Dokumentation in AP-08 ist ergänzt. Alle statischen CI-Prüfungen sowie hassfest/HACS sind bestanden. Praxistest bestanden; Upstream-PR und Review stehen aus.
 
 | Paket | Inhalt | Status |
 |---|---|---|
@@ -272,10 +275,10 @@ mypy custom_components/diveracontrol
 | AP-01 | Filtermodell und Semantik | Erledigt (45 isolierte Unit-Tests erfolgreich) |
 | AP-02 | Config-Entry-Migration & Version | Implementiert; HA-Tests bestanden |
 | AP-03 | Config-Flow / Anlage neuer UCRs | Implementiert; HA-Tests bestanden |
-| AP-04 | Options-Flow / UI | Implementiert; HA-Tests bestanden, UI-Praxistest offen |
+| AP-04 | Options-Flow / UI | Implementiert; HA-Tests und UI-Praxistest bestanden |
 | AP-05 | Kalenderfilter | Implementiert; HA-Tests bestanden |
-| AP-06 | Kalender- und Status-Tests | Automatisiert bestanden; Praxistest in AP-08 offen |
+| AP-06 | Kalender- und Status-Tests | Automatisiert und praktisch bestanden |
 | AP-07 | Konfigurations- und Migrationstests | Automatisiert bestanden |
-| AP-08 | Dokumentation, CI, Pull Request | Alle automatisierten Prüfungen grün; Praxistest und Upstream-PR offen |
+| AP-08 | Dokumentation, CI, Pull Request | Alle automatisierten Prüfungen und 12/12 Praxistests bestanden; Upstream-PR und Review offen |
 
 **Definition of Done:** Optionale Filter pro UCR, sichere Migration, unveränderte Standarddarstellung, vollständig dokumentierte und bestandene Tests/Checks, Pull Request gegen Upstream-`dev`.
