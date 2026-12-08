@@ -29,9 +29,11 @@ from custom_components.diveracontrol import (
     async_setup_entry,
     async_unload_entry,
 )
+from custom_components.diveracontrol.calendar_filters import normalize_calendar_filter
 from custom_components.diveracontrol.const import (
     D_ACCESSKEY,
     D_BASE_API_URL,
+    D_CALENDAR_FILTER,
     D_CLUSTER_ID,
     D_CLUSTER_NAME,
     D_COORDINATOR,
@@ -690,6 +692,119 @@ class TestMigrations:
         assert await async_migrate_entry(hass, entry) is True
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("old_minor", [0, 1, 2])
+    async def test_async_migrate_entry_v2_3_0(
+        self, hass: HomeAssistant, old_minor: int
+    ) -> None:
+        """Upgrade a v2 entry without changing credentials or its identifiers."""
+        relation = {D_ACCESSKEY: "key1", D_USERNAME: "user1", "extra": "keep"}
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Test Cluster",
+            data={
+                D_CLUSTER_ID: "test_cluster",
+                D_CLUSTER_NAME: "Test Cluster",
+                D_UPDATE_INTERVAL_DATA: 90,
+                D_RELATIONS_KEY: {"ucr1": relation},
+            },
+            unique_id="test_cluster",
+            version=2,
+            minor_version=old_minor,
+        )
+        entry.add_to_hass(hass)
+
+        with (
+            patch("custom_components.diveracontrol.DiveraAPIClient") as api,
+            patch(
+                "custom_components.diveracontrol._remove_old_entity_entries"
+            ) as clear,
+        ):
+            assert await async_migrate_entry(hass, entry)
+            api.assert_not_called()
+            clear.assert_not_called()
+
+        assert entry.version == VERSION
+        assert entry.minor_version == MINOR_VERSION
+        assert entry.data[D_INTEGRATION_VERSION] == (
+            f"{VERSION}.{MINOR_VERSION}.{PATCH_VERSION}"
+        )
+        assert entry.unique_id == "test_cluster"
+        assert entry.data[D_CLUSTER_ID] == "test_cluster"
+        assert entry.data[D_UPDATE_INTERVAL_DATA] == 90
+        assert entry.data[D_RELATIONS_KEY] == {
+            "ucr1": {**relation, D_CALENDAR_FILTER: normalize_calendar_filter()}
+        }
+        assert D_CALENDAR_FILTER not in relation
+
+    @pytest.mark.asyncio
+    async def test_async_migrate_entry_v2_3_0_preserves_filters(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Fill partial settings per UCR and keep existing values and extra keys."""
+        partial = {
+            "addressed": "true",
+            "participation_enabled": True,
+            "participation": [],
+            "future_option": "keep",
+        }
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                D_CLUSTER_ID: "test_cluster",
+                D_RELATIONS_KEY: {
+                    "ucr1": {
+                        D_ACCESSKEY: "key1",
+                        D_CALENDAR_FILTER: partial,
+                    },
+                    "ucr2": {D_ACCESSKEY: "key2", D_USERNAME: "user2"},
+                    "invalid": "preserve",
+                },
+            },
+            unique_id="existing_identifier",
+            version=2,
+            minor_version=2,
+        )
+        entry.add_to_hass(hass)
+        assert await async_migrate_entry(hass, entry)
+
+        relations = entry.data[D_RELATIONS_KEY]
+        assert relations["ucr1"] == {
+            D_ACCESSKEY: "key1",
+            D_CALENDAR_FILTER: {**normalize_calendar_filter(), **partial},
+        }
+        assert relations["ucr2"] == {
+            D_ACCESSKEY: "key2",
+            D_USERNAME: "user2",
+            D_CALENDAR_FILTER: normalize_calendar_filter(),
+        }
+        assert relations["invalid"] == "preserve"
+        assert entry.unique_id == "existing_identifier"
+        assert "include_not_answerable" not in partial
+
+        # A repeat with an already migrated entry must not change its data.
+        with patch.object(hass.config_entries, "async_update_entry") as update:
+            assert await async_migrate_entry(hass, entry)
+            update.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [None, "invalid", [], 42])
+    async def test_async_migrate_entry_v2_3_0_invalid_relations(
+        self, hass: HomeAssistant, value: object
+    ) -> None:
+        """Preserve malformed relation data rather than silently deleting it."""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={D_RELATIONS_KEY: value},
+            version=2,
+            minor_version=2,
+        )
+        entry.add_to_hass(hass)
+
+        assert await async_migrate_entry(hass, entry)
+        assert entry.data[D_RELATIONS_KEY] == value
+        assert entry.minor_version == MINOR_VERSION
+
+    @pytest.mark.asyncio
     async def test_async_migrate_entry_v2_0_0_success(
         self, hass: HomeAssistant
     ) -> None:
@@ -741,6 +856,9 @@ class TestMigrations:
         assert entry.minor_version == MINOR_VERSION
         assert D_RELATIONS_KEY in entry.data
         assert entry.data[D_RELATIONS_KEY]["ucr1"][D_ACCESSKEY] == "key1"
+        assert entry.data[D_RELATIONS_KEY]["ucr1"][D_CALENDAR_FILTER] == (
+            normalize_calendar_filter()
+        )
         assert entry.data[D_CLUSTER_ID] == "test_cluster"
         # unique_id must be aligned to the cluster_id convention of v2.0.0
         assert entry.unique_id == "test_cluster"
@@ -880,6 +998,9 @@ class TestMigrations:
         assert entry.minor_version == MINOR_VERSION
         # offline migration keeps the stored accesskey and ucr_id
         assert entry.data[D_RELATIONS_KEY]["ucr1"][D_ACCESSKEY] == "valid_api_key"
+        assert entry.data[D_RELATIONS_KEY]["ucr1"][D_CALENDAR_FILTER] == (
+            normalize_calendar_filter()
+        )
         assert entry.data[D_CLUSTER_ID] == "test_cluster"
         assert entry.unique_id == "test_cluster"
         issue_registry = ir.async_get(hass)
@@ -938,4 +1059,7 @@ class TestMigrations:
         assert entry.minor_version == MINOR_VERSION
         assert D_RELATIONS_KEY in entry.data
         assert D_BASE_API_URL in entry.data
+        assert entry.data[D_RELATIONS_KEY]["ucr1"][D_CALENDAR_FILTER] == (
+            normalize_calendar_filter()
+        )
         assert entry.unique_id == "test_cluster"

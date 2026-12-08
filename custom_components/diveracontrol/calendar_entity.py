@@ -1,6 +1,7 @@
 """Support for Divera Control calendar events."""
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -9,7 +10,8 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.util.dt import parse_datetime, utc_from_timestamp, utcnow
 
-from .const import D_EVENTS
+from .calendar_filters import normalize_calendar_filter, should_include_event
+from .const import D_CALENDAR_FILTER, D_EVENTS, D_RELATIONS_KEY
 from .coordinator import DiveraCoordinator
 from .entity import BaseDiveraEntity
 
@@ -33,6 +35,8 @@ class DiveraCalendar(BaseDiveraEntity, CalendarEntity):
         self.entity_id = f"calendar.{self.ucr_id}_calendar"
 
         self._event_list: list[dict[str, Any]] = []
+        # The coordinator has already fetched its initial data before entity setup.
+        self.update_events(self.coordinator.data.get(D_EVENTS, {}).get("items", {}))
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -84,7 +88,28 @@ class DiveraCalendar(BaseDiveraEntity, CalendarEntity):
         """Update the event list with new data."""
         self._event_list = []
 
+        config_entry = self.coordinator.config_entry
+        relations = (
+            config_entry.data.get(D_RELATIONS_KEY, {})
+            if config_entry is not None
+            else {}
+        )
+        relation: object = (
+            next(
+                (value for key, value in relations.items() if str(key) == self.ucr_id),
+                {},
+            )
+            if isinstance(relations, Mapping)
+            else {}
+        )
+        filters = normalize_calendar_filter(
+            relation.get(D_CALENDAR_FILTER) if isinstance(relation, Mapping) else None
+        )
+
         for event_id, event_data in event_items.items():
+            if not should_include_event(event_data, filters):
+                continue
+
             start_ts = event_data.get("start", 0)
             end_ts = event_data.get("end", 0)
 

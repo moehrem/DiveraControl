@@ -67,7 +67,8 @@
   },
   "options": {
     "abort": {
-      "no_ucr": "No users are available for this unit."
+      "no_ucr": "No users are available for this unit.",
+      "unknown_step": "The selected user is no longer available."
     },
     "step": {
       "init": {
@@ -75,7 +76,8 @@
         "description": "Select what to reconfigure for {cluster_name}.",
         "menu_options": {
           "cluster_settings": "Unit settings",
-          "user_select": "User settings"
+          "user_select": "User settings",
+          "calendar_filter_select": "Calendar filters"
         }
       },
       "cluster_settings": {
@@ -100,7 +102,31 @@
         "data": {
           "accesskey": "API key"
         }
+      },
+      "calendar_filter_select": {
+        "title": "Calendar filters for {cluster_name}",
+        "description": "Select the user whose calendar should be filtered.",
+        "data": {
+          "ucr_id": "User"
+        }
+      },
+      "calendar_filter": {
+        "title": "Calendar filters for {username}",
+        "description": "These filters only apply to this user in {cluster_name}. All response states are shown when the participation filter is disabled. Changes are applied by reloading the integration.",
+        "data": {
+          "addressed": "Personal addressing",
+          "participation_enabled": "Enable participation filter",
+          "participation": "Participation states to include",
+          "include_not_answerable": "Include events without an answer option"
+        },
+        "data_description": {
+          "participation": "Select multiple states. Only applies when the participation filter is enabled.",
+          "include_not_answerable": "Only applies when the participation filter is enabled."
+        }
       }
+    },
+    "error": {
+      "invalid_calendar_filter": "Invalid calendar filters. Please check your selection."
     }
   },
   "issues": {
@@ -180,6 +206,21 @@
         "0": "Only visible to author",
         "1": "For all with write permissions",
         "2": "For all participants"
+      }
+    },
+    "calendar_addressed_options": {
+      "options": {
+        "all": "All events",
+        "true": "Only personally addressed events",
+        "false": "Only events not personally addressed"
+      }
+    },
+    "calendar_participation_options": {
+      "options": {
+        "0": "No response yet",
+        "1": "Accepted",
+        "2": "Tentative",
+        "3": "Declined"
       }
     }
   },
@@ -272,11 +313,21 @@
     }
   },
   "exceptions": {
-    "api_connect_failed": {"message": "Failed to connect to Divera API ({method} {url}): {details}"},
-    "api_timeout": {"message": "Timeout connecting to Divera API ({method} {url}) after {attempts} attempts. Check your network connection or increase the timeout."},
-    "api_invalid_credentials": {"message": "Invalid credentials (HTTP {status})"},
-    "api_unavailable": {"message": "Divera API unavailable (HTTP {status})"},
-    "api_http_error": {"message": "Divera API error (HTTP {status}): {message}"},
+    "api_connect_failed": {
+      "message": "Failed to connect to Divera API ({method} {url}): {details}"
+    },
+    "api_timeout": {
+      "message": "Timeout connecting to Divera API ({method} {url}) after {attempts} attempts. Check your network connection or increase the timeout."
+    },
+    "api_invalid_credentials": {
+      "message": "Invalid credentials (HTTP {status})"
+    },
+    "api_unavailable": {
+      "message": "Divera API unavailable (HTTP {status})"
+    },
+    "api_http_error": {
+      "message": "Divera API error (HTTP {status}): {message}"
+    },
     "no_device_id": {
       "message": "No device ID provided, please select a device"
     },
