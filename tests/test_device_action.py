@@ -4,9 +4,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import voluptuous as vol
-from homeassistant.components.device_automation.exceptions import (
-    InvalidDeviceAutomationConfig,
-)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
@@ -449,16 +446,29 @@ class TestAsyncCallActionFromConfig:
         assert call_args["title"] == "Test"
         assert call_args["notification_type"] == 1
 
-    async def test_call_action_invalid_config(self, hass):
-        """Test action call with invalid config."""
-        config = {
-            "domain": DOMAIN,
-            "type": "invalid_action",
-            "device_id": "test_device",
-        }
+    async def test_call_action_common_keys_not_in_service_data(self, hass):
+        """Test the common action keys are not passed on as service data."""
+        hass.services = MagicMock()
+        hass.services.async_call = AsyncMock()
 
-        with pytest.raises(InvalidDeviceAutomationConfig):
-            await async_call_action_from_config(hass, config, {}, None)
+        config = await async_validate_action_config(
+            hass,
+            {
+                "domain": DOMAIN,
+                "type": "request_refresh",
+                "device_id": "test_device",
+                "alias": "Refresh",
+                "enabled": True,
+                "continue_on_error": True,
+                "metadata": {},
+                "note": "n",
+            },
+        )
+
+        await async_call_action_from_config(hass, config, {}, None)
+
+        call_args = hass.services.async_call.call_args[0][2]
+        assert call_args == {"device_id": "test_device"}
 
 
 class TestAsyncValidateActionConfig:

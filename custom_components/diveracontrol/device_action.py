@@ -7,12 +7,13 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.components.device_automation.exceptions import (
-    InvalidDeviceAutomationConfig,
-)
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, selector
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    selector,
+)
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -49,12 +50,15 @@ ACTION_TYPES: tuple[str, ...] = (
     "post_user_status",
 )
 
-ACTION_SCHEMA = vol.Schema(
+ACTION_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
     {
-        vol.Required("domain"): DOMAIN,
         vol.Required("type"): vol.In(ACTION_TYPES),
     },
     extra=vol.ALLOW_EXTRA,
+)
+
+_NON_SERVICE_DATA_KEYS = frozenset(
+    {"alias", "continue_on_error", "data", "device_id", "domain", "enabled", "type"}
 )
 
 
@@ -267,28 +271,22 @@ async def async_call_action_from_config(
     context: Context | None,
 ) -> None:
     """Execute a device action."""
-    validated_config: dict[Any, Any] = {}
-    try:
-        validated_config = ACTION_SCHEMA(config)
-    except vol.Invalid as err:
-        raise InvalidDeviceAutomationConfig(err) from err
-
     service_data = {
-        "device_id": validated_config["device_id"],
+        "device_id": config["device_id"],
         **{
             key: value
-            for key, value in validated_config.items()
-            if key not in ["domain", "type", "device_id", "data"]
+            for key, value in config.items()
+            if key not in _NON_SERVICE_DATA_KEYS
         },
     }
 
     # optional: add data dict if available
-    if data := validated_config.get("data"):
+    if data := config.get("data"):
         service_data.update(data)
 
     await hass.services.async_call(
         DOMAIN,
-        validated_config["type"],
+        config["type"],
         service_data,
         blocking=True,
         context=context,
