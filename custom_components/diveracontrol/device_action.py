@@ -61,6 +61,12 @@ _NON_SERVICE_DATA_KEYS = frozenset(
     {"alias", "continue_on_error", "data", "device_id", "domain", "enabled", "type"}
 )
 
+# Home Assistant reserves "note" in every action for the step's own note, so
+# the device action field has another name than the service field.
+_SERVICE_FIELD_NAMES = {
+    "post_user_status": {"status_note": "note"},
+}
+
 
 async def _get_selector_options(
     hass: HomeAssistant,
@@ -283,6 +289,10 @@ async def async_call_action_from_config(
     # optional: add data dict if available
     if data := config.get("data"):
         service_data.update(data)
+
+    for field, service_field in _SERVICE_FIELD_NAMES.get(config["type"], {}).items():
+        if field in service_data:
+            service_data[service_field] = service_data.pop(field)
 
     await hass.services.async_call(
         DOMAIN,
@@ -828,7 +838,7 @@ async def async_get_action_capabilities(
                         if vehicle_options
                         else vol.Coerce(int)
                     ),
-                    vol.Optional("note"): str,
+                    vol.Optional("status_note"): str,
                     vol.Optional("reset_date"): selector.DateTimeSelector(),
                     vol.Optional("reset_to"): (
                         selector.SelectSelector(
