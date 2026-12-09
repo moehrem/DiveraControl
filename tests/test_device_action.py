@@ -4,9 +4,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import voluptuous as vol
-from homeassistant.components.device_automation.exceptions import (
-    InvalidDeviceAutomationConfig,
-)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
@@ -449,16 +446,57 @@ class TestAsyncCallActionFromConfig:
         assert call_args["title"] == "Test"
         assert call_args["notification_type"] == 1
 
-    async def test_call_action_invalid_config(self, hass):
-        """Test action call with invalid config."""
-        config = {
-            "domain": DOMAIN,
-            "type": "invalid_action",
-            "device_id": "test_device",
-        }
+    async def test_call_action_common_keys_not_in_service_data(self, hass):
+        """Test the common action keys are not passed on as service data."""
+        hass.services = MagicMock()
+        hass.services.async_call = AsyncMock()
 
-        with pytest.raises(InvalidDeviceAutomationConfig):
-            await async_call_action_from_config(hass, config, {}, None)
+        config = await async_validate_action_config(
+            hass,
+            {
+                "domain": DOMAIN,
+                "type": "request_refresh",
+                "device_id": "test_device",
+                "alias": "Refresh",
+                "enabled": True,
+                "continue_on_error": True,
+                "metadata": {},
+                "note": "The automation editor's note for this step",
+            },
+        )
+
+        await async_call_action_from_config(hass, config, {}, None)
+
+        call_args = hass.services.async_call.call_args[0][2]
+        assert call_args == {"device_id": "test_device"}
+
+    async def test_call_action_user_status_note(self, hass):
+        """Test the status note is passed on as the service's note field."""
+        hass.services = MagicMock()
+        hass.services.async_call = AsyncMock()
+
+        config = await async_validate_action_config(
+            hass,
+            {
+                "domain": DOMAIN,
+                "type": "post_user_status",
+                "device_id": "test_device",
+                "id": 800,
+                "status_note": "Komme mit dem Fahrrad",
+                "note": "The automation editor's note for this step",
+            },
+        )
+
+        await async_call_action_from_config(hass, config, {}, None)
+
+        hass.services.async_call.assert_called_once()
+        call_args = hass.services.async_call.call_args
+        assert call_args[0][1] == "post_user_status"
+        assert call_args[0][2] == {
+            "device_id": "test_device",
+            "id": 800,
+            "note": "Komme mit dem Fahrrad",
+        }
 
 
 class TestAsyncValidateActionConfig:

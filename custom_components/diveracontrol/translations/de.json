@@ -254,7 +254,6 @@
       "remarks": "Hinweise",
       "message_channel": "Nachrichtenkanal erstellen",
       "user_status": "Nutzerstatus",
-      "note": "Notiz",
       "reset_date": "Zurücksetzen am",
       "reset_to": "Zurücksetzen auf Status",
       "status_skip_statusplan": "Statusplan bis 'Rücksetzzeitpunkt' ignorieren",
