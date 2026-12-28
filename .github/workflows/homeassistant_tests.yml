@@ -5,6 +5,8 @@ on:
     branches: [dev, main]
   push:
     branches: [dev, main]
+  schedule:
+    - cron: "0 4 * * 1" # Jeden Montag um 04:00 UTC
 
 permissions:
   contents: read
@@ -26,9 +28,12 @@ jobs:
         with:
           python-version: "3.14"
           cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-constraints.txt
 
       - name: Install Dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -c requirements-constraints.txt
 
       - name: Run Tests
         run: |
@@ -38,7 +43,7 @@ jobs:
             --cov-report=term-missing
 
       - name: Upload Coverage to Codecov
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@v5
         if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false)
         with:
           file: ./coverage.xml

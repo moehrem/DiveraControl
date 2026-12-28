@@ -3,6 +3,7 @@
 from typing import Any
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
@@ -81,6 +82,12 @@ class DiveraUserStatusSelect(BaseDiveraEntity, SelectEntity):
             for status_id in self._get_status_items()
             if permissions.can_write_user_status(status_id)
         ]
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Drop the optimistic selection once Divera delivers fresh data."""
+        self._selected_status_id = None
+        super()._handle_coordinator_update()
 
     @property
     def options(self) -> list[str]:
@@ -194,9 +201,7 @@ class DiveraVehicleStatusSelect(BaseDiveraEntity, SelectEntity):
     @property
     def available(self) -> bool:
         """Return availability of the vehicle."""
-        if super().available and self._get_vehicle_data() is not None:
-            return True
-        return False
+        return bool(super().available and self._get_vehicle_data() is not None)
 
     @property
     def options(self) -> list[str]:
