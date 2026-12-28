@@ -6,19 +6,11 @@ from collections.abc import Sequence
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import selector
-from homeassistant.helpers.selector import (
-    BooleanSelector,
-    NumberSelector,
-    NumberSelectorConfig,
-    NumberSelectorMode,
-    SelectOptionDict,
-)
 from homeassistant.helpers.selector import (
     BooleanSelector,
     NumberSelector,
