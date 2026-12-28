@@ -539,6 +539,7 @@ async def async_get_action_capabilities(
                     vol.Optional("closed"): BooleanSelector(),
                     vol.Optional("message_channel"): BooleanSelector(),
                     vol.Optional("notification_filter_access"): BooleanSelector(),
+                    vol.Optional("private_mode"): BooleanSelector(),
                     vol.Optional("ts_publish"): selector.DateTimeSelector(),
                     vol.Optional("ts_close"): selector.DateTimeSelector(),
                 }

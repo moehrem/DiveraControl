@@ -263,6 +263,11 @@ post_alarm:
       example: true
       selector:
         boolean:
+    private_mode:
+      required: false
+      example: false
+      selector:
+        boolean:
     ts_publish:
       required: false
       example: 1717755979
@@ -497,6 +502,11 @@ put_alarm:
     notification_filter_access:
       required: false
       example: true
+      selector:
+        boolean:
+    private_mode:
+      required: false
+      example: false
       selector:
         boolean:
     ts_publish:
