@@ -10,6 +10,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
 from homeassistant.core import callback
 
+from .calendar_filters import with_calendar_filter_defaults
 from .const import (
     BASE_API_URL,
     D_BASE_API_URL,
@@ -275,9 +276,9 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 continue
 
             # Find duplicate UCR IDs
-            duplicate_ucr_ids = {
-                ucr_id for ucr_id in new_relations if ucr_id in existing_ucr_ids
-            }
+            duplicate_ucr_ids = self._find_duplicate_ucr_ids(
+                new_relations, existing_ucr_ids
+            )
 
             if duplicate_ucr_ids:
                 _LOGGER.debug(
@@ -290,7 +291,7 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 cluster_data[D_RELATIONS_KEY] = {
                     ucr_id: relation_data
                     for ucr_id, relation_data in new_relations.items()
-                    if ucr_id not in duplicate_ucr_ids
+                    if str(ucr_id) not in duplicate_ucr_ids
                 }
 
             # Mark empty clusters for removal
@@ -341,10 +342,25 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=ABORT_REASON_NO_HUBS)
 
         existing_config_entry = self._find_existing_cluster_entry(selected_cluster_id)
-        new_relations = self.final_entry.get(D_RELATIONS_KEY, {})
+        raw_relations = self.final_entry.get(D_RELATIONS_KEY, {})
+        if not isinstance(raw_relations, dict):
+            return self.async_abort(reason=ABORT_REASON_UNKNOWN_STEP)
+
+        # Only incoming users receive defaults; existing users are never rewritten.
+        new_relations = {
+            str(ucr_id): with_calendar_filter_defaults(relation_data)
+            for ucr_id, relation_data in raw_relations.items()
+            if isinstance(relation_data, dict)
+        }
 
         # Case 1: Create new cluster entry
         if existing_config_entry is None:
+            if not new_relations:
+                return self.async_abort(reason=ABORT_REASON_NO_HUBS)
+            self.final_entry = {
+                **self.final_entry,
+                D_RELATIONS_KEY: new_relations,
+            }
             return await self._create_cluster()
 
         # Case 2: No new relations to add
@@ -354,14 +370,15 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
         # Case 3: Merge new relations with existing ones
         existing_relations = existing_config_entry.data.get(D_RELATIONS_KEY, {})
         if not isinstance(existing_relations, dict):
-            existing_relations = {}
+            return self.async_abort(reason=ABORT_REASON_UNKNOWN_STEP)
 
-        # Create a deep copy of existing relations to avoid mutation
+        # Preserve existing relations, including their filter settings.
         merged_relations = {**existing_relations}
+        existing_ucr_ids = self._get_existing_ucr_ids(existing_config_entry)
         added_relations = 0
 
         for ucr_id, relation_data in new_relations.items():
-            if ucr_id not in merged_relations:
+            if ucr_id not in existing_ucr_ids:
                 merged_relations[ucr_id] = relation_data
                 added_relations += 1
 

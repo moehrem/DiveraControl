@@ -18,6 +18,7 @@ from homeassistant.helpers import (
 )
 
 from .alarm_event import DiveraAlarmEventBusManager
+from .calendar_filters import with_calendar_filter_defaults
 from .const import (
     BASE_API_URL,
     D_ACCESSKEY,
@@ -781,6 +782,29 @@ async def _migrate_to_v2_0_0(
     )
 
 
+def _migrate_to_v2_3_0(updated_data: dict) -> tuple[dict, int, int, bool]:
+    """Add optional calendar filter defaults for every existing user relation."""
+    _LOGGER.info("Migrating config entry to integration version 2.3.0")
+    relations = updated_data.get(D_RELATIONS_KEY, {})
+    if isinstance(relations, dict):
+        updated_data = {
+            **updated_data,
+            D_RELATIONS_KEY: {
+                ucr_id: (
+                    with_calendar_filter_defaults(relation)
+                    if isinstance(relation, dict)
+                    else relation
+                )
+                for ucr_id, relation in relations.items()
+            },
+        }
+    else:
+        _LOGGER.warning("Skipping calendar filter migration for invalid relations data")
+
+    updated_data[D_INTEGRATION_VERSION] = f"{VERSION}.{MINOR_VERSION}.{PATCH_VERSION}"
+    return updated_data, 2, 3, True
+
+
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
     """Migrate old config_entry to the respective version.
 
@@ -844,6 +868,12 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
         # properly due to missing UCR_ID in their unique_ids
         clear_registry_entries = True
 
+    # v2.3.0: Add optional per-user calendar filter settings
+    if current_version == 2 and current_minor_version < 3:
+        updated_data, current_version, current_minor_version, migrated = (
+            _migrate_to_v2_3_0(updated_data)
+        )
+
     # Finalize migration by updating config entry version
     # if any migration step was performed
     if migrated or current_version != VERSION or current_minor_version != MINOR_VERSION:
@@ -858,7 +888,11 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
         # (cluster_id instead of the v1.x ucr_id) to keep duplicate detection
         # consistent for migrated and freshly created entries.
         new_unique_id = str(updated_data.get(D_CLUSTER_ID, ""))
-        if new_unique_id and config_entry.unique_id != new_unique_id:
+        if (
+            clear_registry_entries
+            and new_unique_id
+            and config_entry.unique_id != new_unique_id
+        ):
             _LOGGER.info(
                 "Migration: updating unique_id of config entry %s from %s to %s",
                 config_entry.entry_id,

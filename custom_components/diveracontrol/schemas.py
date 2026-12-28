@@ -5,6 +5,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -14,6 +15,11 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
+from .calendar_filters import (
+    ADDRESSED_MODES,
+    PARTICIPATION_VALUES,
+    normalize_calendar_filter,
+)
 from .const import (
     BASE_API_URL,
     D_ACCESSKEY,
@@ -229,5 +235,38 @@ def get_multi_cluster_form_schema(cluster_names: list[str]) -> vol.Schema:
             vol.Required("clusters", default=cluster_names[0]): SelectSelector(
                 SelectSelectorConfig(options=cluster_names, multiple=False)
             )
+        }
+    )
+
+
+def get_calendar_filter_form_schema(settings: object) -> vol.Schema:
+    """Return a translated form for the selected user's calendar filters."""
+    defaults = normalize_calendar_filter(settings)
+    return vol.Schema(
+        {
+            vol.Required("addressed", default=defaults["addressed"]): SelectSelector(
+                SelectSelectorConfig(
+                    options=list(ADDRESSED_MODES),
+                    translation_key="calendar_addressed_options",
+                    mode=SelectSelectorMode.LIST,
+                )
+            ),
+            vol.Required(
+                "participation_enabled", default=defaults["participation_enabled"]
+            ): BooleanSelector(),
+            vol.Required(
+                "participation",
+                default=[str(code) for code in defaults["participation"]],
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=[str(code) for code in PARTICIPATION_VALUES],
+                    translation_key="calendar_participation_options",
+                    multiple=True,
+                    mode=SelectSelectorMode.LIST,
+                )
+            ),
+            vol.Required(
+                "include_not_answerable", default=defaults["include_not_answerable"]
+            ): BooleanSelector(),
         }
     )

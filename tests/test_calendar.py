@@ -1,10 +1,18 @@
 """Tests for DiveraControl calendar entities."""
 
-from unittest.mock import MagicMock
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 from homeassistant.core import HomeAssistant
 
-from custom_components.diveracontrol.const import D_EVENTS
+from custom_components.diveracontrol.const import (
+    D_CALENDAR_FILTER,
+    D_EVENTS,
+    D_RELATIONS_KEY,
+)
 from custom_components.diveracontrol.calendar_entity import DiveraCalendar
 
 
@@ -101,3 +109,109 @@ class TestDiveraCalendar:
 
         entity.update_events({})
         assert len(entity._event_list) == 0
+
+
+@pytest.mark.asyncio
+async def test_calendar_filters_apply_to_initial_data_and_updates(
+    hass: HomeAssistant,
+) -> None:
+    """Filter initial data, upcoming event and range results consistently."""
+    now = datetime.now(timezone.utc)
+    start = now + timedelta(hours=1)
+    end = start + timedelta(hours=1)
+    base = {"start": int(start.timestamp()), "end": int(end.timestamp())}
+    items = {
+        "pending": {
+            **base,
+            "title": "Pending",
+            "ucr_self_addressed": True,
+            "answerable": True,
+            "participation": 0,
+        },
+        "accepted": {
+            **base,
+            "title": "Accepted",
+            "ucr_self_addressed": True,
+            "answerable": True,
+            "participation": 1,
+        },
+        "declined": {
+            **base,
+            "title": "Declined",
+            "ucr_self_addressed": True,
+            "answerable": True,
+            "participation": 3,
+        },
+        "other": {
+            **base,
+            "title": "Other",
+            "ucr_self_addressed": False,
+            "answerable": False,
+            "participation": 0,
+        },
+        "unknown": {**base, "title": "Unknown"},
+    }
+    coordinator = _create_coordinator(hass, {D_EVENTS: {"items": items}})
+    selected = {
+        "addressed": "true",
+        "participation_enabled": True,
+        "participation": [0, 1],
+        "include_not_answerable": False,
+    }
+    relations = {
+        coordinator.ucr_id: {D_CALENDAR_FILTER: selected},
+        "other_user": {D_CALENDAR_FILTER: {"addressed": "false"}},
+    }
+    coordinator.config_entry = SimpleNamespace(data={D_RELATIONS_KEY: relations})
+    entity = DiveraCalendar(coordinator)
+
+    assert entity.event is not None
+    assert entity.event.summary == "Pending"
+    result = await entity.async_get_events(hass, now, end)
+    assert [event.summary for event in result] == ["Pending", "Accepted"]
+    # A range beginning exactly at the event's end must not include it.
+    assert await entity.async_get_events(hass, end, end + timedelta(hours=1)) == []
+
+    # Change the API data, e.g. after the user declines a previously open event.
+    items["pending"]["participation"] = 3
+    with patch.object(entity, "async_write_ha_state") as write:
+        entity._handle_coordinator_update()
+        write.assert_called_once()
+    assert entity.event is not None
+    assert entity.event.summary == "Accepted"
+    result = await entity.async_get_events(hass, now, end)
+    assert [event.summary for event in result] == ["Accepted"]
+
+    # Reload uses the newly persisted settings without changing entity identity.
+    relations[coordinator.ucr_id][D_CALENDAR_FILTER] = {"addressed": "false"}
+    reloaded = DiveraCalendar(coordinator)
+    assert reloaded.unique_id == entity.unique_id
+    assert reloaded.event is not None
+    assert reloaded.event.summary == "Other"
+    result = await reloaded.async_get_events(hass, now, end)
+    assert [event.summary for event in result] == ["Other"]
+
+
+@pytest.mark.asyncio
+async def test_calendar_without_filter_preserves_events(hass: HomeAssistant) -> None:
+    """Old API records lacking filter metadata remain visible by default."""
+    now = datetime.now(timezone.utc)
+    start = now + timedelta(hours=1)
+    end = start + timedelta(hours=1)
+    items = {
+        "legacy": {
+            "start": int(start.timestamp()),
+            "end": int(end.timestamp()),
+            "title": "Legacy event",
+            "text": "Synthetic description",
+            "address": "Synthetic location",
+        }
+    }
+    coordinator = _create_coordinator(hass, {D_EVENTS: {"items": items}})
+    coordinator.config_entry = SimpleNamespace(data={D_RELATIONS_KEY: {}})
+    entity = DiveraCalendar(coordinator)
+    result = await entity.async_get_events(hass, now, end)
+    assert len(result) == 1
+    assert result[0].summary == "Legacy event"
+    assert result[0].description == "Synthetic description"
+    assert result[0].location == "Synthetic location"

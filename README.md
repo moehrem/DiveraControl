@@ -185,6 +185,22 @@ Die Intervalle werden **je Einheit** konfiguriert:
 > - Für **Echtzeit-Updates** → [Webhooks](#-webhooks-für-echtzeit-updates) nutzen.
 
 ---
+### 📅 Kalenderfilter pro Benutzer
+
+Unter **Einstellungen → Geräte & Dienste → DiveraControl → Konfigurieren → Kalenderfilter** kann für jeden Benutzer (UCR) der Kalender separat gefiltert werden.
+
+- **Persönliche Adressierung:** alle Termine (Standard), nur persönlich adressierte oder nur nicht adressierte Termine.
+- **Teilnahmestatusfilter:** optional aktivieren und die gewünschten Status (keine Rückmeldung, zugesagt, unsicher, abgesagt) auswählen. Mehrere Status sind kombinierbar.
+- **Termine ohne Antwortmöglichkeit:** bei aktivem Teilnahmestatusfilter gesondert ein- oder ausblenden.
+
+Beispiel: Wähle „Nur persönlich adressierte Termine“, aktiviere den Teilnahmestatusfilter, markiere „Noch keine Rückmeldung“ und „Zugesagt“ und deaktiviere „Termine ohne Antwortmöglichkeit anzeigen“.
+
+Die Filter wirken auf die bestehende Kalenderentität und werden nach dem Speichern durch Neuladen der Integration übernommen. Ohne aktivierte Filter bleiben alle bisherigen Termine sichtbar. Die Filter ändern keine DIVERA-Berechtigungen oder Termine und benötigen keine zusätzlichen API-Abfragen.
+
+Beim Upgrade werden vorhandene Benutzer automatisch mit deaktivierten Standardfiltern ergänzt. Die bisherigen Zugangsdaten bleiben erhalten.
+
+---
+
 ### 🌐 Basis-URL
 
 Die Basis-Adresse der Divera-Instanz kann **individuell angepasst** werden.

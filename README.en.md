@@ -193,6 +193,22 @@ Intervals are configured **per unit**:
 
 ---
 
+### 📅 Per-user calendar filters
+
+Under **Settings → Devices & services → DiveraControl → Configure → Calendar filters**, select the user (UCR) whose calendar you want to filter.
+
+- **Personal addressing:** all events (default), only personally addressed events, or only events not personally addressed.
+- **Participation filter:** optionally enable it and select one or more participation states (no response, accepted, tentative, declined).
+- **Events without an answer option:** include or exclude these separately when the participation filter is enabled.
+
+Example: Select "Only personally addressed events", enable the participation filter, select "No response yet" and "Accepted", and turn off "Include events without an answer option".
+
+The filters apply to the existing calendar entity. Changes take effect after saving and reloading the integration. Without enabled filters, the previous calendar behavior is preserved. The filters do not modify DIVERA permissions or events and require no additional API requests.
+
+On upgrade, existing users are automatically given disabled default filters. Existing credentials remain unchanged.
+
+---
+
 ### 🌐 Base URL
 
 The base address of the Divera instance can be **individually adjusted**.
