@@ -4,6 +4,4 @@
 # pytest-cov, pytest-timeout, ...). Do NOT pin homeassistant separately:
 # the plugin release pins exactly one Home Assistant release.
 pytest-homeassistant-custom-component==0.13.367
-# habluetooth 10 removed util.recover_adapter, which the plugin's autouse
-# bluetooth fixture still patches. Drop this limit once the plugin supports it.
-habluetooth<10
+# Transitive Bluetooth dependencies are pinned in requirements-constraints.txt.
