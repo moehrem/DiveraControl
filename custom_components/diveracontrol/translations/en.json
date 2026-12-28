@@ -258,7 +258,6 @@
       "remarks": "Remarks",
       "message_channel": "Create message channel",
       "user_status": "User status",
-      "note": "Note",
       "reset_date": "Reset date",
       "reset_to": "Reset to status",
       "status_skip_statusplan": "Ignore status plan until 'reset date'",
