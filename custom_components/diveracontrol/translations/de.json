@@ -639,6 +639,10 @@
           "name": "Sichtbarkeit",
           "description": "(Optional) Einsatz auch für nicht alarmierte Empfänger sichtbar machen."
         },
+        "private_mode": {
+          "name": "Privater Alarm",
+          "description": "(Optional) Alarm als privat kennzeichnen."
+        },
         "ts_publish": {
           "name": "Veröffentlichungszeitpunkt",
           "description": "(Optional) Datum und Uhrzeit der Veröffentlichung."
@@ -788,6 +792,10 @@
         "notification_filter_access": {
           "name": "Sichtbarkeit",
           "description": "(Optional) Einsatz auch für nicht alarmierte Empfänger sichtbar machen."
+        },
+        "private_mode": {
+          "name": "Privater Alarm",
+          "description": "(Optional) Alarm als privat kennzeichnen."
         },
         "ts_publish": {
           "name": "Veröffentlichungszeitpunkt",

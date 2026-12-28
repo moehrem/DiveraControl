@@ -643,6 +643,10 @@
           "name": "Visibility",
           "description": "(Optional) Make incident visible to recipients who were not alerted"
         },
+        "private_mode": {
+          "name": "Private alarm",
+          "description": "(Optional) Mark the alarm as private"
+        },
         "ts_publish": {
           "name": "Publication time",
           "description": "(Optional) Date and time of publication"
@@ -792,6 +796,10 @@
         "notification_filter_access": {
           "name": "Visibility",
           "description": "(Optional) Make incident visible to recipients who were not alerted"
+        },
+        "private_mode": {
+          "name": "Private alarm",
+          "description": "(Optional) Mark the alarm as private"
         },
         "ts_publish": {
           "name": "Publication time",
