@@ -568,3 +568,41 @@ def test_user_status_select_option_rejected_without_permission(
         asyncio.get_event_loop().run_until_complete(
             select.async_select_option("Gesperrt")
         )
+
+
+async def test_user_status_select_follows_external_change(
+    hass: HomeAssistant,
+) -> None:
+    """Test that a status changed in the Divera app replaces the local selection."""
+    from unittest.mock import AsyncMock, patch
+
+    coordinator = _mock_coordinator(
+        hass,
+        {
+            D_CLUSTER: {
+                D_STATUS: {"1": {"name": "Verfügbar"}, "2": {"name": "Abwesend"}}
+            },
+            "status": {"status_id": 1},
+        },
+    )
+    select = DiveraUserStatusSelect(coordinator)
+    select.hass = MagicMock()
+    select.hass.services.async_call = AsyncMock()
+
+    with (
+        patch.object(select, "_get_device_id", return_value="device"),
+        patch.object(select, "async_write_ha_state"),
+    ):
+        # set via Home Assistant: shown optimistically until the next update
+        await select.async_select_option("Abwesend")
+        assert select.current_option == "Abwesend"
+
+        # Divera confirms the new status
+        coordinator.data["status"] = {"status_id": 2}
+        select._handle_coordinator_update()
+        assert select.current_option == "Abwesend"
+
+        # status is changed in the Divera app
+        coordinator.data["status"] = {"status_id": 1}
+        select._handle_coordinator_update()
+        assert select.current_option == "Verfügbar"
