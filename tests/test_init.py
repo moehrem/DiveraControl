@@ -1,5 +1,6 @@
 """Tests for DiveraControl __init__.py module."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -111,15 +112,11 @@ class TestAsyncSetup:
         """Test successful async_setup."""
         with (
             patch(
-                "custom_components.diveracontrol.async_setup_diveracontrol_log_handler"
-            ) as mock_log_setup,
-            patch(
                 "custom_components.diveracontrol.async_register_services"
             ) as mock_register_services,
         ):
             result = await async_setup(hass, {})
             assert result is True
-            mock_log_setup.assert_called_once_with(hass)
             mock_register_services.assert_called_once_with(hass, DOMAIN)
 
 
@@ -133,8 +130,8 @@ class TestAsyncSetupEntry:
         """Test successful async_setup_entry with valid config."""
         mock_coordinator = AsyncMock(spec=DiveraCoordinator)
         mock_coordinator.ucr_id = "ucr1"
+        mock_coordinator.last_update_success = True
         mock_coordinator.data = {"alarm": {}}
-        mock_coordinator._async_setup = AsyncMock(return_value=None)
         mock_coordinator.async_config_entry_first_refresh = AsyncMock(return_value=None)
 
         with (
@@ -149,9 +146,6 @@ class TestAsyncSetupEntry:
             patch(
                 "custom_components.diveracontrol.DiveraCoordinator",
                 return_value=mock_coordinator,
-            ),
-            patch(
-                "custom_components.diveracontrol.async_setup_diveracontrol_log_handler"
             ),
             patch.object(
                 hass.config_entries,
@@ -175,9 +169,6 @@ class TestAsyncSetupEntry:
                 "custom_components.diveracontrol.get_cluster_coordinators_ucrs_from_config_hass",
                 return_value=("test_cluster_id", {}, {}),
             ),
-            patch(
-                "custom_components.diveracontrol.async_setup_diveracontrol_log_handler"
-            ),
         ):
             with pytest.raises(ConfigEntryNotReady):
                 await async_setup_entry(hass, mock_config_entry)
@@ -194,8 +185,8 @@ class TestAsyncSetupEntry:
 
         mock_coordinator = AsyncMock(spec=DiveraCoordinator)
         mock_coordinator.ucr_id = "ucr1"
+        mock_coordinator.last_update_success = True
         mock_coordinator.data = {"alarm": {}}
-        mock_coordinator._async_setup = AsyncMock(return_value=None)
         mock_coordinator.async_config_entry_first_refresh = AsyncMock(return_value=None)
 
         with (
@@ -210,9 +201,6 @@ class TestAsyncSetupEntry:
             patch(
                 "custom_components.diveracontrol.DiveraCoordinator",
                 return_value=mock_coordinator,
-            ),
-            patch(
-                "custom_components.diveracontrol.async_setup_diveracontrol_log_handler"
             ),
             patch.object(
                 hass.config_entries,
@@ -234,8 +222,8 @@ class TestAsyncSetupEntry:
 
         mock_coordinator = AsyncMock(spec=DiveraCoordinator)
         mock_coordinator.ucr_id = "ucr1"
+        mock_coordinator.last_update_success = True
         mock_coordinator.data = {"alarm": {}}
-        mock_coordinator._async_setup = AsyncMock(return_value=None)
         mock_coordinator.async_config_entry_first_refresh = AsyncMock(return_value=None)
 
         with (
@@ -250,9 +238,6 @@ class TestAsyncSetupEntry:
             patch(
                 "custom_components.diveracontrol.DiveraCoordinator",
                 return_value=mock_coordinator,
-            ),
-            patch(
-                "custom_components.diveracontrol.async_setup_diveracontrol_log_handler"
             ),
             patch.object(
                 hass.config_entries,
@@ -282,7 +267,8 @@ class TestAsyncSetupEntry:
         mock_config_entry.entry_id = "test_entry_id"
 
         mock_coordinator = AsyncMock(spec=DiveraCoordinator)
-        mock_coordinator._async_setup = AsyncMock(
+        mock_coordinator.api = MagicMock()
+        mock_coordinator.async_config_entry_first_refresh = AsyncMock(
             side_effect=ConfigEntryNotReady("Not ready")
         )
 
@@ -298,56 +284,37 @@ class TestAsyncSetupEntry:
             patch(
                 "custom_components.diveracontrol.DiveraCoordinator",
                 return_value=mock_coordinator,
-            ),
-            patch(
-                "custom_components.diveracontrol.async_setup_diveracontrol_log_handler"
             ),
         ):
             with pytest.raises(ConfigEntryNotReady):
                 await async_setup_entry(hass, mock_config_entry)
 
     @pytest.mark.asyncio
-    async def test_async_setup_entry_all_coordinators_fail(
-        self, hass: HomeAssistant
+    async def test_setup_cancellation_stops_each_refresh(
+        self, hass: HomeAssistant, mock_config_entry: ConfigEntry
     ) -> None:
-        """Test async_setup_entry when all coordinators fail setup - same as above."""
-        mock_config_entry = MagicMock(spec=ConfigEntry)
-        mock_config_entry.data = {
-            D_CLUSTER_ID: "test_cluster_id",
-            D_CLUSTER_NAME: "Test Cluster",
-            D_BASE_API_URL: "https://api.test.com",
-            D_UPDATE_INTERVAL_DATA: 60,
-            D_UPDATE_INTERVAL_ALARM: 30,
-            D_RELATIONS_KEY: {
-                "ucr1": {D_ACCESSKEY: "test_key", D_USERNAME: "user1"},
-            },
-        }
-        mock_config_entry.entry_id = "test_entry_id"
+        """Cancellation must propagate to every account, even after setup starts."""
+        started = asyncio.Event()
+        waiting = set()
+        cancelled = set()
 
-        mock_coordinator = AsyncMock(spec=DiveraCoordinator)
-        mock_coordinator._async_setup = AsyncMock(
-            side_effect=ConfigEntryNotReady("Not ready")
-        )
+        async def stall(coord):
+            waiting.add(coord.ucr_id)
+            if len(waiting) == 2:
+                started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.add(coord.ucr_id)
 
-        with (
-            patch(
-                "custom_components.diveracontrol.get_cluster_coordinators_ucrs_from_config_hass",
-                return_value=(
-                    "test_cluster_id",
-                    {},
-                    mock_config_entry.data[D_RELATIONS_KEY],
-                ),
-            ),
-            patch(
-                "custom_components.diveracontrol.DiveraCoordinator",
-                return_value=mock_coordinator,
-            ),
-            patch(
-                "custom_components.diveracontrol.async_setup_diveracontrol_log_handler"
-            ),
-        ):
-            with pytest.raises(ConfigEntryNotReady):
-                await async_setup_entry(hass, mock_config_entry)
+        with patch.object(DiveraCoordinator, "async_config_entry_first_refresh", stall):
+            task = asyncio.create_task(async_setup_entry(hass, mock_config_entry))
+            await asyncio.wait_for(started.wait(), timeout=1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert cancelled == {"ucr1", "ucr2"}
+        assert "test_cluster_id" not in hass.data.get(DOMAIN, {})
 
     @pytest.mark.asyncio
     async def test_async_setup_entry_refresh_failure(self, hass: HomeAssistant) -> None:
@@ -367,8 +334,8 @@ class TestAsyncSetupEntry:
 
         mock_coordinator = AsyncMock(spec=DiveraCoordinator)
         mock_coordinator.ucr_id = "ucr1"
+        mock_coordinator.last_update_success = True
         mock_coordinator.data = {"alarm": {}}
-        mock_coordinator._async_setup = AsyncMock(return_value=None)
         mock_coordinator.async_config_entry_first_refresh = AsyncMock(
             side_effect=ConfigEntryAuthFailed("Auth failed")
         )
@@ -386,11 +353,8 @@ class TestAsyncSetupEntry:
                 "custom_components.diveracontrol.DiveraCoordinator",
                 return_value=mock_coordinator,
             ),
-            patch(
-                "custom_components.diveracontrol.async_setup_diveracontrol_log_handler"
-            ),
         ):
-            with pytest.raises(ConfigEntryNotReady):
+            with pytest.raises(ConfigEntryAuthFailed):
                 await async_setup_entry(hass, mock_config_entry)
 
     @pytest.mark.asyncio
@@ -402,8 +366,8 @@ class TestAsyncSetupEntry:
 
         mock_coordinator = AsyncMock(spec=DiveraCoordinator)
         mock_coordinator.ucr_id = "ucr1"
+        mock_coordinator.last_update_success = True
         mock_coordinator.data = {"alarm": {}}
-        mock_coordinator._async_setup = AsyncMock(return_value=None)
         mock_coordinator.async_config_entry_first_refresh = AsyncMock(return_value=None)
 
         with (
@@ -418,9 +382,6 @@ class TestAsyncSetupEntry:
             patch(
                 "custom_components.diveracontrol.DiveraCoordinator",
                 return_value=mock_coordinator,
-            ),
-            patch(
-                "custom_components.diveracontrol.async_setup_diveracontrol_log_handler"
             ),
             patch.object(
                 hass.config_entries,
@@ -524,9 +485,6 @@ class TestAsyncUnloadEntry:
                 "async_unload_platforms",
                 new_callable=AsyncMock,
             ) as mock_unload_platforms,
-            patch(
-                "custom_components.diveracontrol.async_remove_diveracontrol_log_handler"
-            ) as mock_remove_log_handler,
         ):
             mock_unload_platforms.return_value = True
 
@@ -535,7 +493,6 @@ class TestAsyncUnloadEntry:
             assert (
                 DOMAIN not in mock_hass_unload.data
             ), f"Expected DOMAIN not in {mock_hass_unload.data}"
-            mock_remove_log_handler.assert_called_once_with(mock_hass_unload)
 
 
 class TestAsyncRemoveConfigEntryDevice:
@@ -660,6 +617,32 @@ class TestRemoveOldEntityEntries:
             mock_entity_registry.async_remove.assert_called_once_with(
                 "sensor.test_entity"
             )
+
+    def test_migration_leaves_other_entries_and_shared_devices_alone(
+        self, hass: HomeAssistant, mock_config_entry: ConfigEntry
+    ) -> None:
+        """An old suffix or an orphan is not proof of registry ownership."""
+        from custom_components.diveracontrol import _remove_old_entity_entries
+
+        foreign = MagicMock(
+            config_entry_id="other", platform=DOMAIN, unique_id="other_cluster"
+        )
+        shared = MagicMock(
+            config_entry_id=None,
+            primary_config_entry=mock_config_entry.entry_id,
+            config_entries=[mock_config_entry.entry_id, "other"],
+        )
+        orphan = MagicMock(config_entry_id=None, primary_config_entry=None)
+        with (
+            patch.object(er, "async_get") as entities,
+            patch.object(dr, "async_get") as devices,
+            patch.object(dr, "async_entries_for_config_entry", return_value=[shared]),
+        ):
+            entities.return_value.entities = {"sensor.other": foreign}
+            devices.return_value.devices = [orphan]
+            _remove_old_entity_entries(hass, mock_config_entry)
+        entities.return_value.async_remove.assert_not_called()
+        devices.return_value.async_remove_device.assert_not_called()
 
     def test_remove_old_entity_entries_exception(
         self, hass: HomeAssistant, mock_config_entry: ConfigEntry

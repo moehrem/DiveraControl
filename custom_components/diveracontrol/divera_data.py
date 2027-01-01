@@ -1,10 +1,7 @@
 """Updates and processes data from Divera API."""
 
 import asyncio
-import logging
 from typing import Any
-
-from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
     D_ALARM,
@@ -30,7 +27,7 @@ from .const import (
 )
 from .divera_api import DiveraAPI
 
-_LOGGER = logging.getLogger(__name__)
+_VEHICLE_TIMEOUT = 2.0
 
 
 def _convert_empty_lists_to_dicts(data: dict[str, Any]) -> dict[str, Any]:
@@ -60,172 +57,114 @@ def _convert_empty_lists_to_dicts(data: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def count_open_alarms(alarm: object) -> int:
+    """Distinguish a known empty collection from an incomplete snapshot."""
+    if not isinstance(alarm, dict):
+        raise TypeError("Missing alarm data")
+    items = alarm.get("items")
+    if items == []:
+        return 0
+    if not isinstance(items, dict) or any(
+        not isinstance(item, dict) or not isinstance(item.get("closed"), bool)
+        for item in items.values()
+    ):
+        raise ValueError("Incomplete alarm data")
+    return sum(not item["closed"] for item in items.values())
+
+
+async def _update_vehicles(api: DiveraAPI, vehicles: dict[str, Any]) -> None:
+    """Bound optional enrichment so a slow vehicle cannot stall alarm polling."""
+    limit = asyncio.Semaphore(4)
+
+    async def enrich(vehicle_id: str, vehicle: dict[str, Any]) -> None:
+        async with limit:
+            response = await api.get_vehicle_property(vehicle_id)
+        if isinstance(response, dict) and isinstance(response.get(D_DATA), dict):
+            vehicle.update(response[D_DATA])
+
+    try:
+        async with asyncio.timeout(_VEHICLE_TIMEOUT):
+            await asyncio.gather(
+                *(
+                    enrich(uid, vehicle)
+                    for uid, vehicle in vehicles.items()
+                    if isinstance(vehicle, dict)
+                ),
+                return_exceptions=True,
+            )
+    except TimeoutError:
+        # Keep the base data and completed responses from this poll.
+        pass
+
+
+def _latest_alarm(items: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """Do not guess a target for use_last_alarm when ordering is ambiguous."""
+    if len(items) == 1:
+        return next(iter(items.values()))
+    by_number: dict[int, dict[str, Any]] = {}
+    for item in items.values():
+        number = item.get("number")
+        if isinstance(number, bool) or not isinstance(number, (int, str)):
+            return None
+        try:
+            index = int(number)
+        except ValueError:
+            return None
+        if index in by_number:
+            return None
+        by_number[index] = item
+    return by_number[max(by_number)]
+
+
 async def update_data(
     api: DiveraAPI,
     raw_ucr_data: dict[str, Any],
-    cluster_data: dict[str, Any],
+    cluster_data: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Update operational data using a pre-fetched Divera API payload.
+    """Build a fresh snapshot so a failed poll cannot mutate published data."""
+    data = raw_ucr_data.get(D_DATA)
+    if raw_ucr_data.get("success") is not True or not isinstance(data, dict):
+        return cluster_data or {}
 
-    This coroutine takes the already fetched short-lived data (e.g. from the
-    Divera ``pull/all`` endpoint) provided via ``raw_ucr_data`` and merges it
-    into the given ``cluster_data`` dictionary. It does not perform any network
-    requests itself; the network call must be done outside this function.
+    keys = (
+        D_UCR,
+        D_UCR_DEFAULT,
+        D_UCR_ACTIVE,
+        D_TS,
+        D_USER,
+        D_STATUS,
+        D_CLUSTER,
+        D_MONITOR,
+        D_ALARM,
+        D_NEWS,
+        D_EVENTS,
+        D_DM,
+        D_MESSAGE_CHANNEL,
+        D_MESSAGE,
+        D_LOCALMONITOR,
+        D_STATUSPLAN,
+    )
+    snapshot = _convert_empty_lists_to_dicts(
+        {key: data[key] if data.get(key) is not None else {} for key in keys}
+    )
+    previous = (cluster_data or {}).get(D_ALARM, {})
+    alarm = snapshot[D_ALARM]
+    # Some accounts have no alarm permission. Once alarm data is available,
+    # an omitted collection must never be treated as all alarms having closed.
+    if data.get(D_ALARM) is None or data.get(D_ALARM) == []:
+        # An absent section on an otherwise complete response may mean
+        # revoked alarm access. Expose no count, events or last alarm.
+        if D_OPEN_ALARMS in previous and not isinstance(data.get(D_CLUSTER), dict):
+            raise ValueError("Incomplete snapshot")
+    else:
+        alarm[D_OPEN_ALARMS] = count_open_alarms(alarm)
+        if items := alarm["items"]:
+            if latest := _latest_alarm(items):
+                alarm[D_LAST_ALARM] = latest
+        elif D_LAST_ALARM in previous:
+            alarm[D_LAST_ALARM] = previous[D_LAST_ALARM]
 
-    Args:
-        api (DiveraAPI): The API instance associated with this data (no I/O here).
-        raw_ucr_data (dict): Raw response payload from the Divera ``pull/all`` endpoint.
-        cluster_data (dict): Existing Divera operational data structure to initialize
-            (if empty) and update with values from ``raw_ucr_data``.
-
-    Logging:
-        Logs errors for invalid data or missing keys in the provided payload.
-        Sets alarm and vehicle data to empty if any issues occur while updating.
-
-    Returns:
-        dict: The updated ``cluster_data`` dictionary with the latest Divera
-        information.
-
-    """
-
-    # init structure on first call
-    if not cluster_data:
-        cluster_data = {
-            D_UCR: {},
-            D_UCR_DEFAULT: {},
-            D_UCR_ACTIVE: {},
-            D_TS: {},
-            D_USER: {},
-            D_STATUS: {},
-            D_CLUSTER: {},
-            D_MONITOR: {},
-            D_ALARM: {},
-            D_NEWS: {},
-            D_EVENTS: {},
-            D_DM: {},
-            D_MESSAGE_CHANNEL: {},
-            D_MESSAGE: {},
-            D_LOCALMONITOR: {},
-            D_STATUSPLAN: {},
-        }
-
-    # set local data
-    raw_cluster: dict[str, Any] = raw_ucr_data.get(D_DATA, {}).get(D_CLUSTER, {})
-
-    # persist last alarm data
-    last_alarm = cluster_data.get(D_ALARM, {}).get("last_alarm")
-
-    # update data if new data available
-    key = None
-    try:
-        for key in cluster_data:
-            raw_value = raw_ucr_data.get(D_DATA, {}).get(key)
-
-            # Skip if no data
-            if raw_value is None:
-                cluster_data[key] = {}
-                continue
-
-            # If raw_value is a dict, recursively convert empty lists to dicts
-            if isinstance(raw_value, dict):
-                cluster_data[key] = _convert_empty_lists_to_dicts(raw_value)
-            # If raw_value is an empty list, convert to empty dict
-            elif raw_value == []:
-                cluster_data[key] = {}
-            else:
-                cluster_data[key] = raw_value
-
-            _LOGGER.debug(
-                "Successfully updated key '%s', check diagnostics for data details",
-                key,
-            )
-    except (KeyError, AttributeError) as e:
-        _LOGGER.error("Error updating Divera data for key '%s', error: '%s'", key, e)
-    except Exception:
-        _LOGGER.exception("Unexpected error while updating data from Divera")
-
-    # restore persisted last alarm immediately after the merge loop, so it
-    # survives even if any later processing step raises
-    if last_alarm is not None:
-        cluster_data.setdefault(D_ALARM, {})[D_LAST_ALARM] = last_alarm
-
-    # adding properties to vehicle
-    try:
-        vehicle_ids = list(raw_cluster.get(D_VEHICLE, {}).keys())
-        if vehicle_ids:
-            # Fetch all vehicle properties in parallel
-            vehicle_tasks = []
-            for vehicle_id in vehicle_ids:
-                try:
-                    vehicle_tasks.append(api.get_vehicle_property(vehicle_id))
-                except HomeAssistantError:
-                    continue
-
-            vehicle_responses = await asyncio.gather(
-                *vehicle_tasks, return_exceptions=True
-            )
-
-            # Process vehicle responses
-            for key, raw_vehicle_property in zip(vehicle_ids, vehicle_responses):
-                if (
-                    isinstance(raw_vehicle_property, BaseException)
-                    or not raw_vehicle_property
-                ):
-                    continue
-
-                vehicle_property = raw_vehicle_property.get(D_DATA, {})
-                if isinstance(vehicle_property, dict):
-                    if (
-                        D_CLUSTER in cluster_data
-                        and D_VEHICLE in cluster_data[D_CLUSTER]
-                    ):
-                        cluster_data[D_CLUSTER][D_VEHICLE].setdefault(key, {}).update(
-                            vehicle_property
-                        )
-
-                else:
-                    _LOGGER.error(
-                        "Unexpected vehicle property format for '%s': %s",
-                        key,
-                        vehicle_property,
-                    )
-
-                _LOGGER.debug(
-                    "Vehicle properties updated for '%s', properties: %s",
-                    key,
-                    vehicle_property,
-                )
-    except (KeyError, AttributeError) as e:
-        _LOGGER.error("Error fetching vehicle properties, error: '%s'", e)
-    except Exception:
-        _LOGGER.exception("Unexpected error while processing vehicle properties")
-
-    # handle open alarms and last alarm
-    # last alarm is the item of alarm_items with the highest number
-    try:
-        alarm_items = cluster_data.get(D_ALARM, {}).get("items", {})
-        if alarm_items:
-            open_alarms = sum(
-                1
-                for alarm_details in alarm_items.values()
-                if not alarm_details.get("closed", True)
-            )
-            cluster_data.setdefault(D_ALARM, {})[D_OPEN_ALARMS] = open_alarms
-            last_alarm = max(
-                alarm_items.values(),
-                key=lambda alarm: alarm.get("number", 0),
-                default=None,
-            )
-            if last_alarm is not None:
-                cluster_data.setdefault(D_ALARM, {})[D_LAST_ALARM] = last_alarm
-            _LOGGER.debug("Open alarms updated: %s", open_alarms)
-            _LOGGER.debug("Last alarm updated: %s", last_alarm)
-        else:
-            cluster_data.setdefault(D_ALARM, {})[D_OPEN_ALARMS] = 0
-            _LOGGER.debug("No new alarms found, last alarm remains unchanged")
-    except (KeyError, AttributeError) as e:
-        _LOGGER.error("Error processing alarm data: %s", e)
-    except Exception:
-        _LOGGER.exception("Unexpected error while processing alarms")
-
-    return cluster_data
+    vehicles = snapshot[D_CLUSTER].get(D_VEHICLE)
+    if isinstance(vehicles, dict) and vehicles:
+        await _update_vehicles(api, vehicles)
+    return snapshot

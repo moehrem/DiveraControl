@@ -1,11 +1,17 @@
 """Tests for DiveraControl coordinator."""
 
+import asyncio
 from datetime import timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import UpdateFailed
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.diveracontrol.const import DOMAIN, MINOR_VERSION, VERSION
 
 from custom_components.diveracontrol.coordinator import DiveraCoordinator
 
@@ -82,121 +88,163 @@ class TestCoordinatorInit:
         assert coord.user_name == ""
 
 
-class TestCoordinatorProperties:
-    """Test coordinator properties."""
-
-    def test_name(self, coordinator) -> None:
-        """Test coordinator name property."""
-        assert coordinator.name == "DiveraCoordinator_test_ucr_id"
-
-    def test_unique_id(self, coordinator) -> None:
-        """Test coordinator has required attributes."""
-        # DataUpdateCoordinator does not have unique_id, skip this test
-        # The coordinator has name instead
-        assert hasattr(coordinator, "name")
-
-    def test_data_property(self, coordinator) -> None:
-        """Test coordinator data property."""
-        # DataUpdateCoordinator initializes data to None
-        assert coordinator.data is None
-
-    def test_last_update_success_default(self, coordinator) -> None:
-        """Test last_update_success default value."""
-        # DataUpdateCoordinator initializes last_update_success to None
-        assert coordinator.last_update_success is True
+def _payload(items):
+    return {"success": True, "data": {"alarm": {"items": items}}}
 
 
-class TestCoordinatorUpdateInterval:
-    """Test coordinator update interval methods."""
-
-    def test_update_interval_data(self, coordinator) -> None:
-        """Test update interval for data."""
-        # The coordinator stores intervals in interval_data dict
-        interval = coordinator.interval_data.get("update_interval_data")
-        assert isinstance(interval, timedelta)
-        assert interval.total_seconds() == 60
-
-    def test_update_interval_alarm(self, coordinator) -> None:
-        """Test update interval for alarms."""
-        # The coordinator stores intervals in interval_data dict
-        interval = coordinator.interval_data.get("update_interval_alarm")
-        assert isinstance(interval, timedelta)
-        assert interval.total_seconds() == 30
-
-
-class TestCoordinatorApiProperty:
-    """Test coordinator api property."""
-
-    def test_api_property_lazy_init(self, coordinator) -> None:
-        """Test that api property is lazily initialized."""
-        # Initially None
-        assert coordinator.api is None
-
-    @patch("custom_components.diveracontrol.coordinator.DiveraAPI")
-    def test_api_property_creates_instance(self, mock_api_class, coordinator) -> None:
-        """Test that api is initialized in _async_setup."""
-        import asyncio
-
-        mock_api_instance = MagicMock()
-        mock_api_class.return_value = mock_api_instance
-
-        # api is initialized lazily in _async_setup, not as a property
-        # So initially it should be None
-        assert coordinator.api is None
+async def test_poll_interval_and_invalid_data(coordinator, caplog):
+    """Only explicit open alarms trigger fast polling. Failures preserve the snapshot."""
+    api = coordinator.api = AsyncMock()
+    api.get_pull_all.side_effect = [
+        _payload({"1": {"closed": True}}),
+        _payload({"1": {"closed": False, "title": "private-alarm"}}),
+        _payload({"1": {"title": "private-alarm"}}),
+        {"success": True, "data": {"alarm": {}}},
+        {"success": True, "data": {}},
+        {"success": True, "data": {"user": {"id": 1}}},
+        {"success": False, "data": {"alarm": {"items": {}}}},
+        RuntimeError("private-api-error"),
+        _payload([]),
+    ]
+    await coordinator.async_refresh()
+    assert coordinator.update_interval == timedelta(seconds=60)
+    await coordinator.async_refresh()
+    assert coordinator.update_interval == timedelta(seconds=30)
+    snapshot = coordinator.data
+    for _ in range(6):
+        await coordinator.async_refresh()
+        assert isinstance(coordinator.last_exception, UpdateFailed)
+        assert not coordinator.last_update_success
+        assert coordinator.data is snapshot
+        assert snapshot["alarm"]["open_alarms"] == 1
+        assert coordinator.update_interval == timedelta(seconds=30)
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success
+    assert coordinator.update_interval == timedelta(seconds=60)
+    assert coordinator.data["alarm"]["last_alarm"]["title"] == "private-alarm"
+    assert "private-alarm" not in caplog.text
+    assert "private-api-error" not in caplog.text
 
 
-class TestCoordinatorAsyncMethods:
-    """Test coordinator async methods."""
+@pytest.mark.parametrize("status", ["401", "403"])
+async def test_auth_failure(coordinator, mock_config_entry, status):
+    """Reauthenticate only the affected relation and only for expired credentials."""
+    coordinator.api = AsyncMock()
+    coordinator.api.get_pull_all.side_effect = ConfigEntryAuthFailed(
+        translation_domain=DOMAIN,
+        translation_key="api_auth_failed",
+        translation_placeholders={"status": status},
+    )
+    if status == "401":
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coordinator._async_update_data()
+        mock_config_entry.async_start_reauth.assert_called_once_with(
+            coordinator.hass, data={"ucr_id": "test_ucr_id"}
+        )
+    else:
+        with pytest.raises(UpdateFailed):
+            await coordinator._async_update_data()
+        mock_config_entry.async_start_reauth.assert_not_called()
 
-    @pytest.mark.asyncio
-    async def test_async_config_entry_updated(self, coordinator) -> None:
-        """Test async_config_entry_first_refresh method."""
-        # DataUpdateCoordinator has async_config_entry_first_refresh instead
-        assert hasattr(coordinator, "async_config_entry_first_refresh")
-        assert callable(coordinator.async_config_entry_first_refresh)
-        # Call it - should not raise (may fail due to missing setup, but that's ok)
+
+async def test_home_mode_first_refresh_and_recovery(hass, mock_config_entry):
+    """Run HA's actual entry setup with the slower account first."""
+    data = {
+        **mock_config_entry.data,
+        "home_mode": True,
+        "user_cluster_relations": {
+            uid: {"accesskey": uid, "username": uid} for uid in ("41", "42")
+        },
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=data, version=VERSION, minor_version=MINOR_VERSION
+    )
+    entry.add_to_hass(hass)
+    cancelled = asyncio.Event()
+
+    async def stalled():
         try:
-            await coordinator.async_config_entry_first_refresh(None)
-        except Exception:
-            pass  # Expected if setup is not complete
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
 
-    async def test_async_request_refresh(self, coordinator) -> None:
-        """Test async_request_refresh method exists."""
-        # Just verify the method exists
-        assert hasattr(coordinator, "async_request_refresh")
-        assert callable(coordinator.async_request_refresh)
+    slow, healthy = AsyncMock(), AsyncMock()
+    slow.get_pull_all.side_effect = stalled
+    payload = _payload({"1": {"closed": False, "title": "private-alarm"}})
+    payload["data"]["cluster"] = {"vehicle": {"21": {"name": "private-vehicle"}}}
+    healthy.get_pull_all.return_value = payload
+    with (
+        patch("custom_components.diveracontrol._FIRST_REFRESH_TIMEOUT", 0.1),
+        patch("custom_components.diveracontrol.DiveraAlarmEventBusManager") as manager,
+        patch(
+            "custom_components.diveracontrol.coordinator.DiveraAPI",
+            side_effect=[slow, healthy],
+        ) as client,
+        patch.object(hass.config_entries, "async_forward_entry_setups") as forward,
+        patch.object(
+            hass.config_entries, "async_unload_platforms", return_value=True
+        ) as unload,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert cancelled.is_set()
+        assert client.call_count == 2
+        assert all(call.kwargs["read_only"] for call in client.call_args_list)
+        healthy.get_pull_all.assert_awaited_once()
+        slow.get_pull_all.assert_awaited_once()
+        healthy.get_vehicle_property.assert_not_called()
+        manager.assert_not_called()
+        forward.assert_awaited_once_with(entry, ["sensor"])
+        coords = hass.data[DOMAIN]["test_cluster"]["coordinator"]
+        assert coords["42"].data == {"alarm": {"open_alarms": 1}}
+        assert not coords["41"].last_update_success
+        assert coords["41"].data == {}
+        slow.get_pull_all.side_effect = None
+        slow.get_pull_all.return_value = _payload([])
+        await coords["41"].async_refresh()
+        assert coords["41"].last_update_success
+        assert coords["41"].data == {"alarm": {"open_alarms": 0}}
+        hass.config_entries.async_update_entry(entry, data={**data, "home_mode": False})
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        unload.assert_awaited_once_with(entry, ["sensor"])
 
 
-class TestCoordinatorUpdate:
-    """Test coordinator update method."""
-
-    @pytest.mark.asyncio
-    async def test_async_update_method_exists(self, coordinator) -> None:
-        """Test that _async_update_data method exists."""
-        # DataUpdateCoordinator uses _async_update_data, not async_update
-        assert hasattr(coordinator, "_async_update_data")
-        assert callable(coordinator._async_update_data)
-
-    @pytest.mark.asyncio
-    async def test_async_update_updates_data(self, coordinator, mock_hass) -> None:
-        """Test that _async_update_data method exists and is callable."""
-        # Verify method exists and is callable
-        assert hasattr(coordinator, "_async_update_data")
-        assert callable(coordinator._async_update_data)
-        # Don't call it directly as it requires proper API setup
-
-    @pytest.mark.asyncio
-    async def test_async_update_handles_success_false(
-        self, coordinator, mock_hass
-    ) -> None:
-        """Test _async_update_data method signature."""
-        # Verify method exists
-        assert hasattr(coordinator, "_async_update_data")
-        # Method requires proper setup to test fully, skipping detailed test
-
-    @pytest.mark.asyncio
-    async def test_async_update_handles_exception(self, coordinator, mock_hass) -> None:
-        """Test _async_update_data method signature."""
-        # Verify method exists
-        assert hasattr(coordinator, "_async_update_data")
-        # Method requires proper setup to test fully, skipping detailed test
+async def test_partial_auth_failure_leaves_other_account_running(
+    hass, mock_config_entry
+):
+    """The reauth dialog must target the expired account without taking down siblings."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=VERSION,
+        minor_version=MINOR_VERSION,
+        data={
+            **mock_config_entry.data,
+            "home_mode": True,
+            "user_cluster_relations": {
+                uid: {"accesskey": uid, "username": uid} for uid in ("41", "42")
+            },
+        },
+    )
+    entry.add_to_hass(hass)
+    expired, healthy = AsyncMock(), AsyncMock()
+    expired.get_pull_all.side_effect = ConfigEntryAuthFailed("expired")
+    healthy.get_pull_all.return_value = _payload([])
+    with (
+        patch(
+            "custom_components.diveracontrol.coordinator.DiveraAPI",
+            side_effect=[expired, healthy],
+        ),
+        patch.object(hass.config_entries, "async_forward_entry_setups"),
+        patch.object(hass.config_entries, "async_unload_platforms", return_value=True),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinators = hass.data[DOMAIN]["test_cluster"]["coordinator"]
+        assert list(coordinators) == ["42"]
+        assert coordinators["42"].last_update_success
+        flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        assert len(flows) == 1
+        assert flows[0]["step_id"] == "reauth_confirm"
+        result = await hass.config_entries.flow.async_configure(flows[0]["flow_id"])
+        assert result["description_placeholders"]["username"] == "41"
+        hass.config_entries.flow.async_abort(flows[0]["flow_id"])
+        assert await hass.config_entries.async_unload(entry.entry_id)
