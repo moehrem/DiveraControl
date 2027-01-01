@@ -42,6 +42,7 @@ class DiveraAlarmEventBusManager:
         self._closed_alarm_ids: set[str] = set()
         self._last_alarm_data: dict[str, dict] = {}
         self._device_id: str | None = None
+        self._baseline_pending = False
         self._unsub: Callable[[], None] | None = None
 
     def start(self) -> None:
@@ -51,6 +52,8 @@ class DiveraAlarmEventBusManager:
         self._unsub = self.coordinator.async_add_listener(
             self._handle_coordinator_update
         )
+        # The first complete snapshot is a baseline, including after reload.
+        self._baseline_pending = True
         self._handle_coordinator_update()
 
     def stop(self) -> None:
@@ -66,7 +69,18 @@ class DiveraAlarmEventBusManager:
         if self._device_id is not None:
             return self._device_id
         device_registry = dr.async_get(self.hass)
-        device = device_registry.async_get_device(identifiers={(DOMAIN, self._ucr_id)})
+        entry = self.coordinator.config_entry
+        if entry is None:
+            return None
+        identifier = (DOMAIN, self._ucr_id)
+        if hasattr(device_registry, "async_get_device_by_identifier"):
+            device = device_registry.async_get_device_by_identifier(
+                identifier, entry.entry_id
+            )
+        else:
+            device = device_registry.async_get_device(identifiers={identifier})
+            if device and entry.entry_id not in device.config_entries:
+                return None
         if device is not None:
             self._device_id = device.id
         return self._device_id
@@ -110,7 +124,21 @@ class DiveraAlarmEventBusManager:
     @callback
     def _handle_coordinator_update(self) -> None:
         """Fire events for all alarms changed since the last update."""
-        alarm_items = self.coordinator.data.get(D_ALARM, {}).get("items", {})
+        if self.coordinator.last_update_success is False or not self.coordinator.data:
+            return
+        alarm_items = self.coordinator.data.get(D_ALARM, {}).get("items")
+        if not isinstance(alarm_items, dict):
+            return
+        if self._baseline_pending:
+            self._known_alarm_ids = set(alarm_items)
+            self._closed_alarm_ids = {
+                uid for uid, item in alarm_items.items() if item.get("closed")
+            }
+            self._last_alarm_data = {
+                uid: dict(item) for uid, item in alarm_items.items()
+            }
+            self._baseline_pending = False
+            return
         current_ids = set(alarm_items.keys())
 
         had_open_alarms = bool(self._known_alarm_ids - self._closed_alarm_ids)
@@ -142,6 +170,7 @@ class DiveraAlarmEventBusManager:
                 if alarm_id in self._closed_alarm_ids:
                     # alarm was closed and has been reopened
                     self._closed_alarm_ids.discard(alarm_id)
+                    self._last_alarm_data[alarm_id] = dict(alarm_details)
                     self._fire_event("alarm_updated", alarm_id, alarm_details)
                 elif alarm_details != self._last_alarm_data.get(alarm_id):
                     self._last_alarm_data[alarm_id] = dict(alarm_details)

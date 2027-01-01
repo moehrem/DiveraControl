@@ -2,7 +2,7 @@
 
 from unittest.mock import MagicMock
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -54,6 +54,7 @@ async def test_alarm_event_bus_lifecycle(hass: HomeAssistant) -> None:
 
     hass.bus.async_listen(ALARM_EVENT_TYPE, lambda e: _capture(e.event_type, e.data))
 
+    coordinator.config_entry = config_entry
     manager = DiveraAlarmEventBusManager(hass, coordinator)
     manager._handle_coordinator_update()
     await hass.async_block_till_done()
@@ -101,6 +102,7 @@ async def test_alarm_event_bus_no_spurious_events(hass: HomeAssistant) -> None:
         ALARM_EVENT_TYPE, lambda e: fired.append(e.data[ATTR_ALARM_EVENT_TYPE])
     )
 
+    coordinator.config_entry = config_entry
     manager = DiveraAlarmEventBusManager(hass, coordinator)
     manager._handle_coordinator_update()
     assert fired == []
@@ -110,10 +112,12 @@ async def test_alarm_event_bus_skips_without_device(hass: HomeAssistant) -> None
     """Test that events are skipped when no device exists for the ucr."""
     coordinator = _mock_coordinator(hass, {D_ALARM: {"items": {}}})
     coordinator.ucr_id = "nonexistent"
+    config_entry = MockConfigEntry(domain=DOMAIN)
 
     fired = []
     hass.bus.async_listen(ALARM_EVENT_TYPE, lambda e: fired.append(e.data))
 
+    coordinator.config_entry = config_entry
     manager = DiveraAlarmEventBusManager(hass, coordinator)
     manager._fire_event("alarm_opened", "a1", {"title": "X"})
     assert fired == []
@@ -216,13 +220,15 @@ async def test_alarm_reopened_fires_updated(hass: HomeAssistant) -> None:
     )
     events = []
     hass.bus.async_listen(
-        ALARM_EVENT_TYPE, lambda e: events.append(e.data[ATTR_ALARM_EVENT_TYPE])
+        ALARM_EVENT_TYPE,
+        callback(lambda e: events.append(e.data[ATTR_ALARM_EVENT_TYPE])),
     )
 
     coordinator = _mock_coordinator(
         hass,
         {D_ALARM: {"items": {"a1": {"title": "T", "closed": False}}}},
     )
+    coordinator.config_entry = config_entry
     manager = DiveraAlarmEventBusManager(hass, coordinator)
     manager._handle_coordinator_update()
     await hass.async_block_till_done()
@@ -233,7 +239,9 @@ async def test_alarm_reopened_fires_updated(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert events == ["alarm_opened", "alarm_closed", "alarm_all_closed"]
 
-    coordinator.data = {D_ALARM: {"items": {"a1": {"title": "T", "closed": False}}}}
+    coordinator.data = {
+        D_ALARM: {"items": {"a1": {"title": "Reopened", "closed": False}}}
+    }
     manager._handle_coordinator_update()
     await hass.async_block_till_done()
     assert events[-1] == "alarm_updated"
@@ -259,13 +267,15 @@ async def test_alarm_archived_open_fires_all_closed(hass: HomeAssistant) -> None
     )
     events = []
     hass.bus.async_listen(
-        ALARM_EVENT_TYPE, lambda e: events.append(e.data[ATTR_ALARM_EVENT_TYPE])
+        ALARM_EVENT_TYPE,
+        callback(lambda e: events.append(e.data[ATTR_ALARM_EVENT_TYPE])),
     )
 
     coordinator = _mock_coordinator(
         hass,
         {D_ALARM: {"items": {"a1": {"title": "T", "closed": False}}}},
     )
+    coordinator.config_entry = config_entry
     manager = DiveraAlarmEventBusManager(hass, coordinator)
     manager._handle_coordinator_update()
     await hass.async_block_till_done()
@@ -295,13 +305,15 @@ async def test_alarm_returning_from_archive_fires_opened(
     )
     events = []
     hass.bus.async_listen(
-        ALARM_EVENT_TYPE, lambda e: events.append(e.data[ATTR_ALARM_EVENT_TYPE])
+        ALARM_EVENT_TYPE,
+        callback(lambda e: events.append(e.data[ATTR_ALARM_EVENT_TYPE])),
     )
 
     coordinator = _mock_coordinator(
         hass,
         {D_ALARM: {"items": {"a1": {"title": "T", "closed": True}}}},
     )
+    coordinator.config_entry = config_entry
     manager = DiveraAlarmEventBusManager(hass, coordinator)
     manager._handle_coordinator_update()
     await hass.async_block_till_done()
