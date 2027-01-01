@@ -3,8 +3,12 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant, ServiceCall
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 
 from custom_components.diveracontrol.const import DOMAIN
 from custom_components.diveracontrol.service import (
@@ -214,10 +218,8 @@ class TestHandlePostVehicleStatus:
 
     @patch("custom_components.diveracontrol.service.normalize_service_call_data")
     @patch("custom_components.diveracontrol.service.get_ucr_data_from_device")
-    @patch("custom_components.diveracontrol.service.get_translation")
     async def test_api_error(
         self,
-        mock_translation,
         mock_get_coordinator,
         mock_normalize,
         mock_hass,
@@ -234,12 +236,9 @@ class TestHandlePostVehicleStatus:
         mock_api_instance.post_vehicle_status.side_effect = HomeAssistantError(
             "API Error"
         )
-        mock_translation.return_value = "Error message"
 
         with pytest.raises(HomeAssistantError):
             await handle_post_vehicle_status(mock_hass, mock_service_call)
-
-        mock_translation.assert_called_once()
 
     @patch("custom_components.diveracontrol.service.normalize_service_call_data")
     async def test_validation_error(self, mock_normalize, mock_hass, mock_service_call):
@@ -268,6 +267,7 @@ class TestHandlePostAlarm:
             "device_id": "test_device",
             "title": "Fire Alert",
             "notification_type": 3,
+            "group": [5],
         }
         mock_get_coordinator.return_value = mock_api_instance
 
@@ -280,10 +280,8 @@ class TestHandlePostAlarm:
 
     @patch("custom_components.diveracontrol.service.normalize_service_call_data")
     @patch("custom_components.diveracontrol.service.get_ucr_data_from_device")
-    @patch("custom_components.diveracontrol.service.get_translation")
     async def test_api_error(
         self,
-        mock_translation,
         mock_get_coordinator,
         mock_normalize,
         mock_hass,
@@ -295,15 +293,13 @@ class TestHandlePostAlarm:
             "device_id": "test_device",
             "title": "Fire Alert",
             "notification_type": 3,
+            "group": [5],
         }
         mock_get_coordinator.return_value = mock_api_instance
         mock_api_instance.post_alarms.side_effect = HomeAssistantError("API Error")
-        mock_translation.return_value = "Error message"
 
         with pytest.raises(HomeAssistantError):
             await handle_post_alarm(mock_hass, mock_service_call)
-
-        mock_translation.assert_called_once()
 
 
 class TestResolveAlarmIdUseLastAlarm:
@@ -399,6 +395,7 @@ class TestHandlePutAlarm:
             "alarm_id": 789,
             "title": "Updated Alert",
             "notification_type": 3,
+            "group": [5],
         }
         mock_get_coordinator.return_value = mock_api_instance
 
@@ -432,6 +429,7 @@ class TestHandlePutAlarmUseLastAlarm:
             "use_last_alarm": True,
             "title": "Updated Alert",
             "notification_type": 3,
+            "group": [5],
         }
         mock_get_coordinator.side_effect = [
             mock_coordinator,
@@ -782,3 +780,90 @@ class TestAsyncRegisterServices:
         ]
         for service in expected_services:
             assert service in registered_services
+
+
+@pytest.mark.parametrize("value", ["2,5", ["2", "5"], [2, 5]])
+async def test_alarm_status_filter_payload(hass, value):
+    coordinator = MagicMock(async_request_refresh=AsyncMock(), last_update_success=True)
+    api = MagicMock(read_only=False, post_alarms=AsyncMock())
+    call = MagicMock(
+        data={
+            "device_id": "test",
+            "notification_type": "1",
+            "title": "Test",
+            "status": value,
+            "notification_filter_status": True,
+        }
+    )
+    with patch(
+        "custom_components.diveracontrol.service.get_ucr_data_from_device",
+        side_effect=[coordinator, api],
+    ):
+        await handle_post_alarm(hass, call)
+    assert api.post_alarms.await_args.args[0]["Alarm"]["status"] == [2, 5]
+
+
+@pytest.mark.parametrize("number", [3, "3", 4, "4"])
+def test_enforce_alarm_recipients(number):
+    with pytest.raises(ServiceValidationError):
+        _validate_data(
+            {"title": "Test", "notification_type": number}, POST_ALARM_VALIDATION_RULES
+        )
+
+
+async def test_writes_require_admin_and_healthy_writable_account(
+    hass, hass_read_only_user, hass_admin_user
+):
+    async_register_services(hass, DOMAIN)
+    coordinator = MagicMock(async_request_refresh=AsyncMock(), last_update_success=True)
+    api = MagicMock(read_only=False, post_alarms=AsyncMock())
+
+    async def submit(user):
+        await hass.services.async_call(
+            DOMAIN,
+            "post_alarm",
+            {"device_id": "test", "notification_type": "1", "title": "Test"},
+            blocking=True,
+            context=Context(user_id=user.id),
+        )
+
+    with patch(
+        "custom_components.diveracontrol.service.get_ucr_data_from_device",
+        side_effect=lambda h, d, key=None: api if key else coordinator,
+    ):
+        with pytest.raises(Unauthorized):
+            await submit(hass_read_only_user)
+        coordinator.last_update_success = False
+        with pytest.raises(ServiceValidationError, match="stale_permissions"):
+            await submit(hass_admin_user)
+        coordinator.last_update_success = True
+        api.read_only = True
+        with pytest.raises(ServiceValidationError, match="api_read_only"):
+            await submit(hass_admin_user)
+        api.post_alarms.assert_not_awaited()
+        api.read_only = False
+        await submit(hass_admin_user)
+        api.post_alarms.assert_awaited_once()
+
+
+async def test_unknown_result_refreshes_without_repeating(hass):
+    coordinator = MagicMock(async_request_refresh=AsyncMock(), last_update_success=True)
+    api = MagicMock(
+        read_only=False,
+        post_alarms=AsyncMock(
+            side_effect=HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_write_unknown"
+            )
+        ),
+    )
+    call = MagicMock(
+        data={"device_id": "test", "notification_type": "1", "title": "Test"}
+    )
+    with patch(
+        "custom_components.diveracontrol.service.get_ucr_data_from_device",
+        side_effect=[coordinator, api],
+    ), pytest.raises(HomeAssistantError) as err:
+        await handle_post_alarm(hass, call)
+    assert err.value.translation_key == "api_write_unknown"
+    api.post_alarms.assert_awaited_once()
+    coordinator.async_request_refresh.assert_awaited_once()

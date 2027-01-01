@@ -1,32 +1,20 @@
-"""Create, handle and register all services.
-
-Service handling functions are in the form of handle_<service_name>.
-Each function includes a check for mandatory fields, extracts the
-payload and calls the respective API function. If successful, it will
-handle the entity and return the result.
-
-All services are registered with async_register_services. They are not
-registered with a schema but based on services.yaml. This is needed due
-to easier implementation of device actions.
-Thats why its necessary to check for mandatory fields in each function.
-
-"""
+"""Validate Divera actions and require admin access for user-initiated writes."""
 
 import functools
-import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager
 from typing import Any
 
+import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.service import async_register_admin_service
 
 from .const import D_ALARM, D_LAST_ALARM, DOMAIN
 from .coordinator import DiveraCoordinator
 from .data_normalizer import normalize_service_call_data
 from .divera_api import DiveraAPI
-from .utils import get_translation, get_ucr_data_from_device
-
-_LOGGER = logging.getLogger(__name__)
+from .utils import get_ucr_data_from_device
 
 # post vehicle status validation rules
 POST_VEHICLE_VALIDATION_RULES = {
@@ -48,25 +36,26 @@ _ALARM_BASE_VALIDATION_RULES = {
     },
     "groups_for_type_3": {
         "condition": lambda data: (
-            data.get("notification_type") == "3" and "group" not in data
+            str(data.get("notification_type")) == "3" and not data.get("group")
         ),
         "error_key": "no_groups_selected",
     },
     "users_for_type_4": {
         "condition": lambda data: (
-            data.get("notification_type") == "4" and "user_cluster_relation" not in data
+            str(data.get("notification_type")) == "4"
+            and not data.get("user_cluster_relation")
         ),
         "error_key": "no_users_selected",
     },
     "vehicles_for_filter": {
         "condition": lambda data: (
-            data.get("notification_filter_vehicle") and "vehicle" not in data
+            data.get("notification_filter_vehicle") and not data.get("vehicle")
         ),
         "error_key": "no_vehicles_selected",
     },
     "status_for_filter": {
         "condition": lambda data: (
-            data.get("notification_filter_status") and "status" not in data
+            data.get("notification_filter_status") and not data.get("status")
         ),
         "error_key": "no_status_selected",
     },
@@ -175,13 +164,14 @@ POST_NEWS_VALIDATION_RULES = {
     },
     "groups_for_type_3": {
         "condition": lambda data: (
-            data.get("notification_type") == 3 and not data.get("group")
+            str(data.get("notification_type")) == "3" and not data.get("group")
         ),
         "error_key": "no_groups_selected",
     },
     "users_for_type_4": {
         "condition": lambda data: (
-            data.get("notification_type") == 4 and not data.get("user_cluster_relation")
+            str(data.get("notification_type")) == "4"
+            and not data.get("user_cluster_relation")
         ),
         "error_key": "no_users_selected",
     },
@@ -309,7 +299,11 @@ def _prepare_data(
 
     """
 
-    data: dict[str, Any] = normalize_service_call_data(call_data)
+    data: dict[str, Any] = normalize_service_call_data(
+        call_data,
+        alarm_filter=validation_rules is POST_ALARM_VALIDATION_RULES
+        or validation_rules is PUT_ALARM_VALIDATION_RULES,
+    )
 
     if validation_rules:
         _validate_data(data, validation_rules)
@@ -324,6 +318,15 @@ def _prepare_data(
     coordinator: DiveraCoordinator = get_ucr_data_from_device(hass, device_id)
     api: DiveraAPI = get_ucr_data_from_device(hass, device_id, "api")
 
+    if validation_rules is not None:
+        if api.read_only is True:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="api_read_only"
+            )
+        if coordinator.last_update_success is False:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="stale_permissions"
+            )
     return data, coordinator, api
 
 
@@ -450,6 +453,18 @@ def _build_payload(
     return payload
 
 
+@asynccontextmanager
+async def _refresh_after_write(coordinator: DiveraCoordinator) -> AsyncIterator[None]:
+    """Read back uncertain outcomes without repeating the write."""
+    try:
+        yield
+    except HomeAssistantError as err:
+        if err.translation_key == "api_write_unknown":
+            await coordinator.async_request_refresh()
+        raise
+    await coordinator.async_request_refresh()
+
+
 async def handle_post_vehicle_status(
     hass: HomeAssistant,
     call: ServiceCall,
@@ -471,28 +486,15 @@ async def handle_post_vehicle_status(
     )
 
     # create payload
-    # payload: dict[str, Any] = {k: v for k, v in data.items() if v is not None}
     payload = _build_payload(data, keys=None)
 
-    # call api function and handle entity
     vehicle_ids_raw = data.get("vehicle")
     if not isinstance(vehicle_ids_raw, list):
         raise ServiceValidationError("Invalid vehicle type")
     vehicle_ids: list[int] = vehicle_ids_raw
-    try:
+    async with _refresh_after_write(coordinator):
         for vehicle in vehicle_ids:
             await api.post_vehicle_status(vehicle, payload)
-        await coordinator.async_request_refresh()
-
-    except HomeAssistantError as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_post_vehicle_status_failed.message",
-            {"vehicle": vehicle_ids[0] if vehicle_ids else "unknown", "err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise
 
 
 async def handle_post_alarm(
@@ -519,20 +521,8 @@ async def handle_post_alarm(
     # create payload
     payload = _build_payload(data, keys={"Alarm": {}})
 
-    # call api function and handle entity
-    try:
+    async with _refresh_after_write(coordinator):
         await api.post_alarms(payload)
-        await coordinator.async_request_refresh()
-
-    except HomeAssistantError as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_post_alarm_failed.message",
-            {"title": data.get("title"), "err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise
 
 
 async def handle_put_alarm(
@@ -556,21 +546,9 @@ async def handle_put_alarm(
     # create payload
     payload = _build_payload(data, keys={"Alarm": {}})
 
-    # call api function and handle entity
     alarm_id = _resolve_alarm_id(data, coordinator)
-    try:
+    async with _refresh_after_write(coordinator):
         await api.put_alarms(alarm_id, payload)
-        await coordinator.async_request_refresh()
-
-    except HomeAssistantError as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_put_alarm_failed.message",
-            {"alarm_id": alarm_id, "err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise
 
 
 async def handle_post_close_alarm(
@@ -596,21 +574,9 @@ async def handle_post_close_alarm(
     # create payload
     payload = _build_payload(data, keys={"Alarm": {}})
 
-    # call api function and handle entity
     alarm_id = _resolve_alarm_id(data, coordinator)
-    try:
+    async with _refresh_after_write(coordinator):
         await api.post_close_alarm(alarm_id, payload)
-        await coordinator.async_request_refresh()
-
-    except HomeAssistantError as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_post_close_alarm_failed.message",
-            {"alarm_id": alarm_id, "err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise
 
 
 async def handle_post_confirm_alarm(
@@ -639,21 +605,9 @@ async def handle_post_confirm_alarm(
         status_data["note"] = data.get("note")
     payload = {"Status": status_data}
 
-    # call api function and handle entity
     alarm_id = _resolve_alarm_id(data, coordinator)
-    try:
+    async with _refresh_after_write(coordinator):
         await api.post_confirm_alarm(payload, alarm_id)
-        await coordinator.async_request_refresh()
-
-    except HomeAssistantError as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_post_confirm_alarm_failed.message",
-            {"alarm_id": alarm_id, "err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise
 
 
 async def handle_post_message(
@@ -714,20 +668,8 @@ async def handle_post_message(
         },
     )
 
-    # call api function and handle entity
-    try:
+    async with _refresh_after_write(coordinator):
         await api.post_message(payload)
-        await coordinator.async_request_refresh()
-
-    except HomeAssistantError as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_post_message_failed.message",
-            {"message_channel_id": message_channel_id, "err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise
 
 
 async def handle_post_using_vehicle_property(
@@ -760,20 +702,9 @@ async def handle_post_using_vehicle_property(
 
     payload = _build_payload(data, keys=None, exclude_keys={"vehicle"})
 
-    try:
+    async with _refresh_after_write(coordinator):
         for vehicle in vehicle_ids:
             await api.post_using_vehicle_property(vehicle, payload)
-        await coordinator.async_request_refresh()
-
-    except HomeAssistantError as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_post_using_vehicle_property_failed.message",
-            {"vehicle": vehicle_ids[0] if vehicle_ids else "unknown", "err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise
 
 
 async def handle_post_using_vehicle_crew(
@@ -821,20 +752,9 @@ async def handle_post_using_vehicle_crew(
                 translation_placeholders={"mode": data.get("mode", "")},
             )
 
-    try:
+    async with _refresh_after_write(coordinator):
         for vehicle in vehicle_ids:
             await api.post_using_vehicle_crew(vehicle, data["mode"], payload)
-        await coordinator.async_request_refresh()
-
-    except HomeAssistantError as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_post_using_vehicle_crew_failed.message",
-            {"vehicle": vehicle_ids[0] if vehicle_ids else "unknown", "err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise
 
 
 async def handle_post_news(
@@ -869,21 +789,8 @@ async def handle_post_news(
 
     payload = _build_payload(data, keys={"News": news_data, "NewsSurvey": survey_data})
 
-    # call api function and handle entity
-    title: str = data.get("title", "")
-    try:
+    async with _refresh_after_write(coordinator):
         await api.post_news(payload)
-        await coordinator.async_request_refresh()
-
-    except HomeAssistantError as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_post_news_failed.message",
-            {"title": title, "err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise
 
 
 async def handle_post_user_status(
@@ -909,20 +816,8 @@ async def handle_post_user_status(
     # create payload
     payload = _build_payload(data, keys={"Status": data})
 
-    # call api function and handle entity
-    try:
+    async with _refresh_after_write(coordinator):
         await api.post_user_status(payload)
-        await coordinator.async_request_refresh()
-
-    except HomeAssistantError as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_post_user_status_failed.message",
-            {"err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise
 
 
 async def handle_request_refresh(
@@ -934,17 +829,7 @@ async def handle_request_refresh(
     # prepare data
     _, coordinator, _ = _prepare_data(hass, call.data)
 
-    try:
-        await coordinator.async_request_refresh()
-    except Exception as err:
-        error_msg = await get_translation(
-            hass,
-            "exceptions",
-            "api_request_refresh_failed.message",
-            {"err": str(err)},
-        )
-        _LOGGER.error(error_msg)
-        raise HomeAssistantError(error_msg) from err
+    await coordinator.async_request_refresh()
 
 
 def async_register_services(hass: HomeAssistant, domain: str) -> None:
@@ -971,8 +856,14 @@ def async_register_services(hass: HomeAssistant, domain: str) -> None:
     }
 
     for service_name, handler in service_handlers.items():
-        hass.services.async_register(
-            domain,
-            service_name,
-            functools.partial(handler, hass),
-        )
+        service = functools.partial(handler, hass)
+        if service_name == "request_refresh":
+            hass.services.async_register(domain, service_name, service)
+        else:
+            async_register_admin_service(
+                hass,
+                domain,
+                service_name,
+                service,
+                schema=vol.Schema({}, extra=vol.ALLOW_EXTRA),
+            )

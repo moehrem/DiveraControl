@@ -247,7 +247,7 @@ class StrListNormalizer(FieldNormalizer):
 class IntNormalizer(FieldNormalizer):
     """Normalize a value to an integer."""
 
-    def normalize(self, value: str | int | None) -> int | None:
+    def normalize(self, value: str | float | None) -> int | None:
         """Normalize to an integer.
 
         Args:
@@ -263,8 +263,10 @@ class IntNormalizer(FieldNormalizer):
         if value is None or value == "":
             return None
 
-        if isinstance(value, int):
+        if isinstance(value, int) and not isinstance(value, bool):
             return value
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
 
         if isinstance(value, str):
             try:
@@ -290,7 +292,7 @@ class IntNormalizer(FieldNormalizer):
 class VehicleIdNormalizer(FieldNormalizer):
     """Normalize vehicle IDs from entity IDs or direct IDs."""
 
-    def normalize(self, value: str | list[str | int] | None) -> list[int]:
+    def normalize(self, value: str | int | list[str | int] | None) -> list[int]:
         """Extract vehicle IDs from entity IDs or direct vehicle IDs.
 
         Args:
@@ -309,7 +311,7 @@ class VehicleIdNormalizer(FieldNormalizer):
         vehicle_ids: list[int] = []
 
         # Normalize to list
-        values = [value] if isinstance(value, str) else value
+        values = [value] if isinstance(value, (str, int)) else value
 
         for item in values:
             item_str = str(item)
@@ -355,7 +357,7 @@ class VehicleIdNormalizer(FieldNormalizer):
 class AlarmIdNormalizer(FieldNormalizer):
     """Normalize alarm IDs from entity IDs or direct IDs."""
 
-    def normalize(self, value: str | list[str | int] | None) -> list[int]:
+    def normalize(self, value: str | int | list[str | int] | None) -> list[int]:
         """Extract alarm IDs from entity IDs or direct IDs.
 
         Args:
@@ -486,6 +488,7 @@ class ServiceDataNormalizer:
             "sorting": IntListNormalizer("sorting"),
             # integer fields
             "status": IntNormalizer("status"),
+            "id": IntNormalizer("id"),
             # Special fields
             "vehicle_id": VehicleIdNormalizer("vehicle_id"),
             "alarm_id": AlarmIdNormalizer("alarm_id"),
@@ -495,7 +498,9 @@ class ServiceDataNormalizer:
             "newssurvey_ts_response": DateTimeNormalizer("newssurvey_ts_response"),
         }
 
-    def normalize(self, data: dict[str, Any]) -> dict[str, Any]:
+    def normalize(
+        self, data: dict[str, Any], *, alarm_filter: bool = False
+    ) -> dict[str, Any]:
         """Normalize all fields in service call data.
 
         Args:
@@ -520,7 +525,15 @@ class ServiceDataNormalizer:
         # Apply field-specific normalizers
         for field_name, normalizer in self._normalizers.items():
             if field_name in normalized:
-                normalized[field_name] = normalizer.normalize(normalized[field_name])
+                if field_name == "status" and alarm_filter:
+                    value = normalized[field_name]
+                    normalized[field_name] = IntListNormalizer(field_name).normalize(
+                        [value] if isinstance(value, int) else value
+                    )
+                else:
+                    normalized[field_name] = normalizer.normalize(
+                        normalized[field_name]
+                    )
 
         return normalized
 
@@ -529,7 +542,9 @@ class ServiceDataNormalizer:
 _normalizer = ServiceDataNormalizer()
 
 
-def normalize_service_call_data(data: dict[str, Any]) -> dict[str, Any]:
+def normalize_service_call_data(
+    data: dict[str, Any], *, alarm_filter: bool = False
+) -> dict[str, Any]:
     """Normalize service call data from various sources.
 
     This is needed as device_actions, frontend actions and developer tools have
@@ -550,4 +565,4 @@ def normalize_service_call_data(data: dict[str, Any]) -> dict[str, Any]:
         ServiceValidationError: If data format is invalid
 
     """
-    return _normalizer.normalize(data)
+    return _normalizer.normalize(data, alarm_filter=alarm_filter)

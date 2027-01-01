@@ -21,6 +21,11 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
+def _granted(value: object) -> bool:
+    """Only explicit affirmative flags grant access."""
+    return value is True or (isinstance(value, int) and value == 1) or value == "1"
+
+
 class DiveraPermissions:
     """Handles permissions for Divera API."""
 
@@ -44,7 +49,7 @@ class DiveraPermissions:
             return
 
         self.permissions = {
-            key: bool(value)
+            key: _granted(value)
             for key, value in raw_access.items()
             if isinstance(key, str)
         }
@@ -141,7 +146,7 @@ class DiveraPermissions:
             return False
         if not self.has_permission(PERM_STATUS_VEHICLE):
             return False
-        if self.status_actions.get(PERM_STATUS_ACTION_VEHICLE_ALL, False):
+        if _granted(self.status_actions.get(PERM_STATUS_ACTION_VEHICLE_ALL)):
             return True
         if vehicle_id is None:
             return False
@@ -171,7 +176,7 @@ class DiveraPermissions:
             return False
         if not self.has_permission(PERM_STATUS):
             return False
-        if self.status_actions.get(PERM_STATUS_ACTION_SET_ALL, False):
+        if _granted(self.status_actions.get(PERM_STATUS_ACTION_SET_ALL)):
             return True
         allowed_ids = self.status_actions.get("set_ids", [])
         if not isinstance(allowed_ids, list):
@@ -193,3 +198,11 @@ class DiveraPermissions:
         if not self.permissions:
             return True
         return self.has_permission(PERM_STATUS)
+
+
+def coordinator_permissions(coordinator: Any) -> DiveraPermissions:
+    """Deny writes while the coordinator has no permission cache."""
+    permissions = getattr(coordinator.api, "permissions", None)
+    if isinstance(permissions, DiveraPermissions):
+        return permissions
+    return DiveraPermissions()

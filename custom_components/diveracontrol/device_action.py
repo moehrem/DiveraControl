@@ -207,6 +207,8 @@ async def async_get_actions(
     except HomeAssistantError:
         return []
 
+    if api.read_only is True:
+        return []
     permissions = api.permissions
 
     action_types: list[str] = ["request_refresh"]

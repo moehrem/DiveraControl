@@ -465,3 +465,14 @@ class TestNormalizeServiceCallData:
         assert result["status"] == 5
         assert result["ts_archive"] == 1700000000
         assert result["ts_publish"] == 1700000001
+
+
+def test_ui_number_selectors_normalize_integer_values_only():
+    normalizer = ServiceDataNormalizer()
+    result = normalizer.normalize(
+        {"device_id": ["device"], "vehicle": 42, "status": 3.0, "id": 2.0}
+    )
+    assert result == {"device_id": "device", "vehicle": [42], "status": 3, "id": 2}
+    for invalid in [True, 1.5, ["2", "3"]]:
+        with pytest.raises(ServiceValidationError):
+            normalizer.normalize({"device_id": "device", "id": invalid})

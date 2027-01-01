@@ -606,3 +606,22 @@ async def test_user_status_select_follows_external_change(
         coordinator.data["status"] = {"status_id": 1}
         select._handle_coordinator_update()
         assert select.current_option == "Verfügbar"
+
+
+def test_status_names_must_identify_exactly_one_target(hass):
+    coordinator = _mock_coordinator(
+        hass,
+        {
+            D_CLUSTER: {D_STATUS: {"1": {"name": "Same"}, "2": {"name": "Same"}}},
+            "status": {"status_id": 2},
+        },
+        permissions=_permissions(
+            {"status": True, "status_manual": True, "status_actions": {"set_ids": [1]}}
+        ),
+    )
+    select = DiveraUserStatusSelect(coordinator)
+    assert select.options == ["Same (1)", "Same (2)"]
+    assert select.current_option == "Same (2)"
+    assert select._option_to_status_id("Same") is None
+    assert select._option_to_status_id("Same (1)") == "1"
+    assert select._writable_status_ids() == ["1"]

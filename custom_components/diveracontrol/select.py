@@ -8,20 +8,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .const import D_CLUSTER, D_VEHICLE
-from .divera_permissions import DiveraPermissions
+from .divera_permissions import coordinator_permissions
 from .select_entity import DiveraUserStatusSelect, DiveraVehicleStatusSelect
 from .sensor_entity import DiveraSensorManager
 from .utils import get_cluster_coordinators_ucrs_from_config_hass
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _coordinator_permissions(coordinator) -> DiveraPermissions:
-    """Return the coordinator's permission handler, tolerating mocks."""
-    permissions = getattr(getattr(coordinator, "api", None), "permissions", None)
-    if isinstance(permissions, DiveraPermissions):
-        return permissions
-    return DiveraPermissions()
 
 
 def DiveraVehicleSelectManager(  # pylint: disable=invalid-name
@@ -39,7 +31,7 @@ def DiveraVehicleSelectManager(  # pylint: disable=invalid-name
         get_current_ids=lambda data: {
             item_id
             for item_id in data.get(D_CLUSTER, {}).get(D_VEHICLE, {})
-            if _coordinator_permissions(coordinator).can_write_vehicle_status(item_id)
+            if coordinator_permissions(coordinator).can_write_vehicle_status(item_id)
         },
         build_unique_id=lambda ucr_id, item_id: f"{ucr_id}_vehicle_status_{item_id}",
         entity_factory=DiveraVehicleStatusSelect,
@@ -63,7 +55,7 @@ def DiveraUserStatusSelectManager(  # pylint: disable=invalid-name
         async_add_entities=async_add_entities,
         get_current_ids=lambda data: (
             {"user_status"}
-            if _coordinator_permissions(coordinator).can_write_user_status()
+            if coordinator_permissions(coordinator).can_write_user_status()
             else set()
         ),
         build_unique_id=lambda ucr_id, item_id: f"{ucr_id}_{item_id}",
