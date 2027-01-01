@@ -198,3 +198,32 @@ async def test_alarm_closed_while_offline(hass):
     with patch.object(DiveraAlarmEvent, "async_get_last_state", return_value=previous):
         await alarm.async_added_to_hass()
     assert alarm.state_attributes["event_type"] == "closed"
+
+
+async def test_restore_unavailable_alarm_uses_extra_data(hass):
+    """The previous event type survives an unavailable HA state separately."""
+    from homeassistant.components.event import EventExtraStoredData
+    from homeassistant.core import State
+
+    for prior, closed, expected in [
+        ("opened", True, "closed"),
+        ("closed", False, "opened"),
+    ]:
+        coordinator = _mock_coordinator(
+            hass, {D_ALARM: {"items": {"a1": {"closed": closed}}}}
+        )
+        alarm = DiveraAlarmEvent(coordinator, "a1")
+        with (
+            patch.object(
+                DiveraAlarmEvent,
+                "async_get_last_state",
+                return_value=State(alarm.entity_id, "unavailable"),
+            ),
+            patch.object(
+                DiveraAlarmEvent,
+                "async_get_last_event_data",
+                return_value=EventExtraStoredData(prior, None),
+            ),
+        ):
+            await alarm.async_added_to_hass()
+        assert alarm.state_attributes["event_type"] == expected

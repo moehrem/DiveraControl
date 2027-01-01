@@ -81,8 +81,13 @@ class DiveraAlarmEvent(BaseDiveraEntity, EventEntity):
         self._fired_initial_event = True
         self._fired_closed_event = bool(alarm_data.get("closed"))
         last_state = await self.async_get_last_state()
-        prior = last_state.attributes.get("event_type") if last_state else None
-        if last_state is None or (
+        # An unavailable state may have no attributes. HA restores the event
+        # type separately even when the previous timestamp is unavailable.
+        event_data = await self.async_get_last_event_data()
+        prior = event_data.last_event_type if event_data else None
+        if prior is None and last_state is not None:
+            prior = last_state.attributes.get("event_type")
+        if (last_state is None and prior is None) or (
             prior in ("opened", "updated", "closed")
             and (prior == "closed") != self._fired_closed_event
         ):
