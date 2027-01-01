@@ -593,9 +593,12 @@ async def test_user_status_select_follows_external_change(
         patch.object(select, "_get_device_id", return_value="device"),
         patch.object(select, "async_write_ha_state"),
     ):
-        # set via Home Assistant: shown optimistically until the next update
+        # The immediate read-back can differ from the requested value.
+        select.hass.services.async_call.side_effect = (
+            lambda *args, **kwargs: select._handle_coordinator_update()
+        )
         await select.async_select_option("Abwesend")
-        assert select.current_option == "Abwesend"
+        assert select.current_option == "Verfügbar"
 
         # Divera confirms the new status
         coordinator.data["status"] = {"status_id": 2}

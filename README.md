@@ -126,6 +126,8 @@ Folgende Divera-Endpunkte sind **nicht geplant**:
 
 ## 📂 Installation
 
+Für diesen Stand ist in HACS Home Assistant Core ab 2026.9.4 vorgesehen. Das ist die älteste hier getestete Version. Der Schutz vor doppelten Schreibversuchen benötigt die Client-Middleware von aiohttp ab 3.12.
+
 ### 🏆 **HACS (empfohlen)**
 
 1. [HACS installieren](https://www.hacs.xyz/docs/use/)
@@ -148,6 +150,10 @@ Folgende Divera-Endpunkte sind **nicht geplant**:
 Wähle bei der Einrichtung oder in den Einheiteneinstellungen **Heimmodus**. Er gilt für alle Nutzer dieser Einheit. Pro Zugang erscheint nur die Anzahl offener Alarme. Bei fehlenden oder ungültigen Alarmdaten gilt der Zustand als unbekannt oder nicht verfügbar. Verwende nur einen bekannten Zahlenwert für Automationen. Die Anzeige ersetzt keine Alarmierung.
 
 Die Integration empfängt weiterhin die vollständige Antwort von `pull/all`. Im Heimmodus speichert der Koordinator nur die Anzahl. Es gibt keine zusätzlichen Fahrzeugabfragen, persönlichen Geräte, Alarmereignisse, Tracker, Kalender oder Schreibzugriffe. Home Assistant speichert weiterhin Kontodaten und Schlüssel. Verwende einen freigegebenen Zugang mit minimalen Rechten und schütze die Sicherungen. Einheitenname und Benutzerzuordnung bleiben in der Konfiguration sichtbar.
+
+Fehlt nach einer Offline-Migration von Version 1 die Einheiten-ID, prüft die Integration die gespeicherte Nutzerzuordnung beim nächsten Verbindungsaufbau. Nur eine eindeutige Zuordnung wird übernommen.
+
+Die Kontonummer folgt der Reihenfolge in der Konfiguration, auch bei einem Ausfall. Das Löschen eines alten Geräts im Heimmodus entfernt den Zugang nicht. Verwenden zwei Einheiten dieselbe Nutzerzuordnungs-ID (UCR), blockiert die Integration die mehrdeutige Zuordnung. Prüfe in diesem Fall die eingerichteten Einheiten und Server.
 
 Der Vollmodus bleibt voreingestellt. Er kann Einsatzdaten in Zuständen, Attributen, Ereignissen, Automationsspuren und im wiederherstellbaren letzten Alarm enthalten. Ein Wechsel zum Heimmodus löscht keine alten Registereinträge, Verlaufsdaten oder Sicherungen. Wähle den Heimmodus gleich bei der ersten Einrichtung und prüfe beim Wechsel bestehende Automationen.
 
@@ -264,6 +270,8 @@ Einzelne Alarmereignisse enthalten im Vollmodus Alarmdaten. „Alle Alarme gesch
 
 #### ⚠️ Wichtige Hinweise zu Aktionen
 
+- Wähle Alarm- und Fahrzeugentitäten des jeweiligen Geräts oder gib die DIVERA-ID direkt an. Umbenennungen ändern das Ziel nicht. Bei mehreren Fahrzeugen werden doppelte IDs zusammengefasst und alle Rechte vorab geprüft. Einzelne Aufträge können trotzdem fehlschlagen. Prüfe vor einem erneuten Versuch, welche Änderungen DIVERA bestätigt hat.
+- „Letzter Alarm“ verwendet bei mehreren Einträgen die höchste eindeutige numerische Alarmnummer im aktuellen Abruf. Wenn Nummern neu beginnen können, verwende die konkrete Alarm-ID. Ein nur noch gespeicherter Alarm ist kein automatisches Schreibziel. Der Nutzerstatus zeigt den abgerufenen Stand.
 - Direkte Schreibaktionen und Änderungen über Auswahlfelder erfordern HA-Administratorrechte. Automationen ohne Benutzerkontext können weiterhin schreiben. Prüfe deshalb, wer sie auslösen darf. Für alle gelten die DIVERA-Rechte, der Heimmodus und die letzte erfolgreiche Aktualisierung. Nach einem fehlgeschlagenen Abruf sind Änderungen bis zur Erholung gesperrt.
 - Nach einer Schreibanfrage mit unklarem Ergebnis wird der Zustand erneut abgefragt. Die Integration sendet den Auftrag nicht automatisch erneut. Prüfe DIVERA, bevor du manuell wiederholst.
 - **Entitäten:** Steuerelemente (z. B. Nutzerstatus, Fahrzeugstatus) werden **nur für Nutzer mit entsprechenden Schreibrechten** erstellt; andernfalls werden **read-only Sensoren** angelegt. Änderungen der Divera-Berechtigungen werden **dynamisch** übernommen.

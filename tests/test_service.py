@@ -168,6 +168,7 @@ def mock_api_instance():
     """Create a mock API instance."""
     api = AsyncMock()
     api.ucr_id = "test_cluster"
+    api.permissions = MagicMock()
     api.post_vehicle_status = AsyncMock()
     api.post_alarms = AsyncMock()
     api.put_alarms = AsyncMock()
@@ -307,7 +308,9 @@ class TestResolveAlarmIdUseLastAlarm:
 
     def _coordinator(self, last_alarm=None):
         coordinator = MagicMock()
-        coordinator.data = {"alarm": {"last_alarm": last_alarm}}
+        coordinator.data = {
+            "alarm": {"last_alarm": last_alarm, "items": {"789": last_alarm}}
+        }
         return coordinator
 
     def test_use_last_alarm_resolves_from_coordinator(self):
@@ -424,7 +427,9 @@ class TestHandlePutAlarmUseLastAlarm:
     ):
         """Toggle set: alarm id resolved from coordinator last_alarm."""
         mock_coordinator = MagicMock()
-        mock_coordinator.data = {"alarm": {"last_alarm": {"id": 789}}}
+        mock_coordinator.data = {
+            "alarm": {"last_alarm": {"id": 789}, "items": {"789": {"id": 789}}}
+        }
         mock_coordinator.async_request_refresh = AsyncMock()
         mock_normalize.return_value = {
             "device_id": "test_device",
@@ -878,3 +883,81 @@ def test_message_requires_text(text):
             {"message_channel_id": 1, "text": text}, POST_MESSAGE_VALIDATION_RULES
         )
     assert err.value.translation_key == "no_message_text"
+
+
+@pytest.mark.parametrize(
+    "flag, expected",
+    [("false", 111), ("true", 789), (False, 111), ("typo", None), (2, None)],
+)
+async def test_registered_close_alarm_target(hass, mock_api_instance, flag, expected):
+    """The service must not treat a false string as a request for the latest alarm."""
+    async_register_services(hass, DOMAIN)
+    coord = MagicMock(
+        data={"alarm": {"last_alarm": {"id": 789}, "items": {"789": {"id": 789}}}}
+    )
+    coord.async_request_refresh = AsyncMock()
+    with patch(
+        "custom_components.diveracontrol.service.get_ucr_data_from_device",
+        side_effect=[coord, mock_api_instance],
+    ):
+        call = hass.services.async_call(
+            DOMAIN,
+            "post_close_alarm",
+            {"device_id": "test", "alarm_id": 111, "use_last_alarm": flag},
+            blocking=True,
+        )
+        if expected is None:
+            with pytest.raises(ServiceValidationError):
+                await call
+            mock_api_instance.post_close_alarm.assert_not_called()
+        else:
+            await call
+            assert mock_api_instance.post_close_alarm.await_args.args[0] == expected
+
+
+def test_archived_alarm_is_display_only():
+    coord = MagicMock(data={"alarm": {"last_alarm": {"id": 789}, "items": {}}})
+    with pytest.raises(ServiceValidationError):
+        _resolve_alarm_id({"use_last_alarm": True}, coord)
+
+
+@pytest.mark.parametrize("mode", ["duplicate", "denied", "partial"])
+async def test_vehicle_batch(hass, mock_api_instance, mode):
+    """Check all targets up front and reconcile once even after partial success."""
+    api = mock_api_instance
+    api.permissions.can_write_vehicle_status.side_effect = (
+        lambda uid: mode != "denied" or uid == 7
+    )
+    api.post_vehicle_status.side_effect = [None, HomeAssistantError("test")]
+    coord = MagicMock()
+    coord.async_request_refresh = AsyncMock()
+    targets = [7, "7"] if mode == "duplicate" else [7, 8, 9]
+    call = ServiceCall(
+        hass,
+        DOMAIN,
+        "post_vehicle_status",
+        {"device_id": "test", "vehicle": targets, "fmsstatus": 2},
+    )
+    with patch(
+        "custom_components.diveracontrol.service.get_ucr_data_from_device",
+        side_effect=[coord, api],
+    ):
+        if mode == "duplicate":
+            await handle_post_vehicle_status(hass, call)
+            api.post_vehicle_status.assert_awaited_once()
+        elif mode == "denied":
+            with pytest.raises(ServiceValidationError):
+                await handle_post_vehicle_status(hass, call)
+            api.post_vehicle_status.assert_not_called()
+            coord.async_request_refresh.assert_not_called()
+            return
+        else:
+            with pytest.raises(HomeAssistantError) as err:
+                await handle_post_vehicle_status(hass, call)
+            assert err.value.translation_placeholders == {
+                "completed": "7",
+                "failed": "8",
+                "pending": "9",
+            }
+            assert api.post_vehicle_status.await_count == 2
+        coord.async_request_refresh.assert_awaited_once()

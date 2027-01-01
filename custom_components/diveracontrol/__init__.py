@@ -44,11 +44,13 @@ from .const import (
     VERSION,
 )
 from .coordinator import DiveraCoordinator
+from .credentials import PENDING_CLUSTER, needs_cluster_lookup
 from .divera_api import DiveraAPIClient, is_valid_base_url
 from .service import async_register_services
 from .utils import (
     get_cluster_coordinators_ucrs_from_config_hass,
     get_device_config_entry_ids,
+    has_account_conflict,
 )
 
 PLATFORMS: list[Platform] = [
@@ -97,6 +99,54 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     ir.async_delete_issue(hass, DOMAIN, f"invalid_endpoint_{entry.entry_id}")
 
 
+async def _resolve_migrated_cluster(
+    hass: HomeAssistant, entry: ConfigEntry, relations: dict, cluster_id: str
+) -> str:
+    """Replace the v1 offline fallback only after verifying the stored relation."""
+    if len(relations) != 1:
+        return cluster_id
+    uid, relation = next(iter(relations.items()))
+    if not needs_cluster_lookup(hass, entry, uid):
+        return cluster_id
+    if not isinstance(relation, dict) or not relation.get(D_ACCESSKEY):
+        raise ConfigEntryAuthFailed("Missing migrated Divera credentials")
+    client = DiveraAPIClient(hass, entry.data.get(D_BASE_API_URL, BASE_API_URL))
+    try:
+        async with asyncio.timeout(_FIRST_REFRESH_TIMEOUT):
+            errors, units = await client.request_access(
+                {D_ACCESSKEY: relation.get(D_ACCESSKEY)}
+            )
+    except TimeoutError:
+        raise ConfigEntryNotReady("Cannot refresh migrated Divera account") from None
+    if errors.get("base") == "cannot_connect":
+        raise ConfigEntryNotReady("Cannot refresh migrated Divera account")
+    if errors.get("base") == "invalid_accesskey":
+        raise ConfigEntryAuthFailed("Divera authentication failed")
+    matches = [unit for unit in units.values() if uid in unit[D_RELATIONS_KEY]]
+    if len(matches) != 1:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN, translation_key="api_invalid_response"
+        )
+    unit = matches[0]
+    resolved = str(unit[D_CLUSTER_ID])
+    owner = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, resolved)
+    if owner and owner.entry_id != entry.entry_id:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="account_conflict"
+        )
+    updated = {
+        **entry.data,
+        D_CLUSTER_ID: resolved,
+        D_CLUSTER_NAME: unit[D_CLUSTER_NAME],
+    }
+    if resolved == uid:
+        updated[PENDING_CLUSTER] = False
+    else:
+        updated.pop(PENDING_CLUSTER, None)
+    hass.config_entries.async_update_entry(entry, data=updated, unique_id=resolved)
+    return resolved
+
+
 async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
     """Start independent accounts without losing their identity on partial failure."""
     if not _valid_endpoint(hass, config_entry):
@@ -108,6 +158,13 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
     )
     if not isinstance(relations, dict):
         raise ConfigEntryNotReady("Missing Divera accounts")
+    if has_account_conflict(hass, relations, config_entry.entry_id):
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="account_conflict"
+        )
+    cluster_id = await _resolve_migrated_cluster(
+        hass, config_entry, relations, cluster_id
+    )
     candidates = {
         uid: DiveraCoordinator(hass, config_entry, uid)
         for uid, relation in relations.items()
@@ -131,12 +188,33 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             coord.data = {}
             coordinators[uid] = coord
 
+    failure = next(
+        (
+            error
+            for error in results
+            if isinstance(error, ConfigEntryNotReady)
+            and error.translation_domain == DOMAIN
+            and error.translation_key
+        ),
+        None,
+    )
     if not ready:
+        if failure:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key=failure.translation_key,
+                translation_placeholders=failure.translation_placeholders,
+            ) from None
         if results and all(isinstance(r, ConfigEntryAuthFailed) for r in results):
             raise ConfigEntryAuthFailed("Divera authentication failed")
         raise ConfigEntryNotReady("No Divera account available for first refresh")
     if ready < len(relations):
-        _LOGGER.warning("Some Divera accounts are unavailable")
+        if failure:
+            _LOGGER.warning(
+                "Some Divera accounts are unavailable (%s)", failure.translation_key
+            )
+        else:
+            _LOGGER.warning("Some Divera accounts are unavailable")
 
     home_mode = config_entry.data.get(D_HOME_MODE, False)
     platforms = [Platform.SENSOR] if home_mode else PLATFORMS
@@ -199,6 +277,11 @@ async def async_remove_config_entry_device(
 
     if ucr_id not in user_cluster_relations:
         return False
+
+    # Home mode has no personal devices. Removing a leftover registry entry
+    # must not revoke the account that supplies the anonymous counter.
+    if config_entry.data.get(D_HOME_MODE, False):
+        return True
 
     # Keep at least one relation in the entry; removing the last one would
     # leave an invalid cluster config entry.
@@ -375,12 +458,14 @@ def _migrate_to_v2_0_0_offline(
     previous entry data.
     """
     _LOGGER.warning("Divera API unreachable, migrating offline")
-    cluster_data = {
+    cluster_data: dict = {
         D_CLUSTER_ID: str(
             config_entry.data.get(D_CLUSTER_ID, config_entry.unique_id or "")
         ),
         D_CLUSTER_NAME: config_entry.data.get(D_CLUSTER_NAME, ""),
     }
+    if not config_entry.data.get(D_CLUSTER_ID):
+        cluster_data[PENDING_CLUSTER] = True
     user_cluster_relations = _build_v2_user_cluster_relations(
         config_entry,
         accesskey=config_entry.data.get("api_key", ""),

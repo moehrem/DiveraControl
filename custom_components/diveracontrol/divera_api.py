@@ -65,6 +65,7 @@ from .const import (
     D_NAME,
     D_RELATIONS_KEY,
     D_UCR,
+    D_UCR_ACTIVE,
     D_UPDATE_INTERVAL_ALARM,
     D_UPDATE_INTERVAL_DATA,
     D_USER,
@@ -144,6 +145,9 @@ async def _prevent_write_retry(
     """Prevent aiohttp from replaying a PUT after a connection loss."""
     try:
         return await handler(request)
+    except ClientConnectorError:
+        # The connector failed before sending anything. aiohttp does not retry it.
+        raise
     except (ClientOSError, ServerDisconnectedError):
         if request.method == "GET":
             raise
@@ -732,6 +736,7 @@ class DiveraAPI(DiveraAPIClient):
         max_retries: int = 5,
         *,
         read_only: bool = False,
+        cluster_id: str | None = None,
     ) -> None:
         """Initialize the API client.
 
@@ -739,6 +744,7 @@ class DiveraAPI(DiveraAPIClient):
             hass: Home Assistant instance.
             ucr_id: user_cluster_relation, the ID to identify the Divera-user.
             accesskey: API key to access Divera API.
+            cluster_id: Unit expected in the account mapping, when supplied.
             read_only: Block all runtime writes even with broad upstream permissions.
             base_url: Base URL for the Divera API.
             timeout: Request timeout in seconds. Defaults to 10.
@@ -746,6 +752,7 @@ class DiveraAPI(DiveraAPIClient):
         """
         super().__init__(hass, base_url, timeout, max_retries)
         self.read_only = read_only
+        self.cluster_id = cluster_id
         self.ucr_id = ucr_id
         self.accesskey = accesskey
         self.permissions = DiveraPermissions()
@@ -788,6 +795,21 @@ class DiveraAPI(DiveraAPIClient):
 
         return await self._request(endpoint, method, params=params, payload=payload)
 
+    def _matches_account(self, data: dict[str, Any]) -> bool:
+        """Reject contradictory identity fields before applying data or access flags."""
+        if D_UCR_ACTIVE in data and str(data[D_UCR_ACTIVE]) != self.ucr_id:
+            return False
+        if D_UCR not in data:
+            return True
+        relations = data[D_UCR]
+        if not isinstance(relations, dict):
+            return False
+        relation = relations.get(self.ucr_id)
+        return isinstance(relation, dict) and (
+            self.cluster_id is None
+            or str(relation.get(D_CLUSTER_ID)) == self.cluster_id
+        )
+
     async def get_pull_all(self) -> DiveraAPIResponse:
         """GET all data for user cluster relation from the Divera API.
 
@@ -799,7 +821,9 @@ class DiveraAPI(DiveraAPIClient):
         """
         data = await self._api_request(f"{BASE_API_V2_URL}{API_PULL_ALL}", "GET")
 
-        if not isinstance(data.get(D_DATA), dict):
+        content = data.get(D_DATA)
+        if not isinstance(content, dict) or not self._matches_account(content):
+            self.permissions.replace_permissions_from_ucr_data({})
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="api_invalid_response"
             )

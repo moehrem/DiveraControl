@@ -75,7 +75,8 @@
       "merge_successful": "Benutzer zur Einheit hinzugefügt.",
       "reauth_successful": "API-Schlüssel erneuert.",
       "already_configured": "Bereits eingerichtet.",
-      "settings_mismatch": "Für diese Einheit müssen API-Adresse und Heimmodus übereinstimmen."
+      "settings_mismatch": "Für diese Einheit müssen API-Adresse und Heimmodus übereinstimmen.",
+      "account_conflict": "Diese Nutzer-ID wird bereits in einer anderen Einheit verwendet. Die Geräte lassen sich nicht eindeutig zuordnen."
     }
   },
   "options": {
@@ -431,10 +432,10 @@
       "message": "Ungültiger Typ für {field}, es muss sich um {expected_type} handeln, nicht um {type}."
     },
     "invalid_vehicle_id_format": {
-      "message": "Ungültiges Format für Fahrzeug-ID {vehicle}, es muss sich um eine Ganzzahl oder eine durch Kommas getrennte Liste von Ganzzahlen handeln."
+      "message": "Wähle eine Fahrzeugentität des angegebenen Geräts oder gib eine numerische Fahrzeug-ID an."
     },
     "invalid_alarm_id_format": {
-      "message": "Ungültiges Format für Alarm-ID {alarm_id}, es muss sich um eine Ganzzahl oder eine durch Kommas getrennte Liste von Ganzzahlen handeln."
+      "message": "Wähle eine Alarmentität des angegebenen Geräts oder gib eine numerische Alarm-ID an."
     },
     "no_vehicles_selected": {
       "message": "Empfängerauswahl Fahrzeuge, jedoch wurden keine Fahrzeuge ausgewählt. Bitte wähle mindestens ein Fahrzeug aus."
@@ -477,6 +478,18 @@
     },
     "no_message_text": {
       "message": "Gib einen Nachrichtentext ein."
+    },
+    "vehicle_write_denied": {
+      "message": "Für mindestens ein Fahrzeug fehlt die Berechtigung. Es wurden keine Änderungen gesendet."
+    },
+    "vehicle_partial_write": {
+      "message": "Bestätigte Fahrzeuge sind {completed}. Für Fahrzeug {failed} fehlt die Bestätigung. Noch nicht gesendet wurden Aufträge für folgende Fahrzeuge ({pending}). Prüfe den Status vor einem erneuten Versuch."
+    },
+    "account_conflict": {
+      "message": "Diese Nutzer-ID wird bereits in einer anderen Einheit verwendet. Die Geräte lassen sich nicht eindeutig zuordnen."
+    },
+    "invalid_boolean": {
+      "message": "Gib für {field} einen Wahrheitswert an."
     }
   },
   "services": {

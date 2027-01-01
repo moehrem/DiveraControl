@@ -127,6 +127,8 @@ The following Divera endpoints are **not planned**:
 
 ## 📂 Installation
 
+HACS requires Home Assistant Core 2026.9.4 or newer for this build. This is the oldest version tested here. Preventing duplicate writes requires client middleware from aiohttp 3.12 or later.
+
 ### 🏆 **HACS (Recommended)**
 
 1. [Install HACS](https://www.hacs.xyz/docs/use/)
@@ -152,6 +154,10 @@ The following Divera endpoints are **not planned**:
 Select **Home mode** during setup or in unit settings. It applies to all users in that unit. Each account exposes only an open alarm count. Missing or invalid alarm data means unknown or unavailable. Use only a known numeric state in automations. This display cannot replace emergency alerting.
 
 The integration still receives the full `pull/all` response. In home mode the coordinator keeps only the count. It skips vehicle queries, personal devices, alarm events, trackers, calendars and writes. Home Assistant still stores account details and keys. Use an approved least-privilege account and protect backups. The unit name and user mapping remain visible in configuration.
+
+If the unit ID is missing after an offline migration from version 1, the integration checks the stored user relation when connectivity returns. It only accepts a unique match.
+
+Account numbers follow the configured order even during outages. Deleting a leftover device in home mode keeps the account. If two units share a user relation ID (UCR), the integration blocks the ambiguous mapping. Check the configured units and servers in that case.
 
 Full mode remains the default. It can expose incident details in states, attributes, events, automation traces and the restored last alarm. Switching modes does not erase existing registry entries, history or backups. Choose home mode during initial setup and review existing automations when switching modes.
 
@@ -275,6 +281,8 @@ Individual alarm events include alarm details in full mode. The all-closed event
 
 #### ⚠️ Important Notes on Actions
 
+- Choose alarm and vehicle entities belonging to the selected device or provide the DIVERA ID directly. Renaming an entity keeps the target unchanged. For multiple vehicles the integration removes duplicate IDs and checks all permissions up front. Individual requests may still fail. Check which changes DIVERA confirmed before retrying.
+- With multiple alarms, the last alarm option uses the highest unique numeric alarm number in the current response. If numbers can reset, use an explicit alarm ID. A cached alarm alone cannot be targeted automatically. The user status shows the value read back from DIVERA.
 - Direct writes and select changes require a Home Assistant administrator. Automations without user context can still write. Review who may trigger them. All writes require DIVERA permissions, full mode and a successful latest refresh. Failed polls block writes until recovery.
 - An uncertain write outcome triggers a refresh. The integration never automatically repeats the write. Check DIVERA before trying again.
 - **Entities:** Input entities (e.g. user status, vehicle FMS status) are **only created for users with the corresponding write permissions**; otherwise **read-only sensors** are created. Changes to Divera permissions are applied **dynamically**.

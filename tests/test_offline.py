@@ -312,9 +312,16 @@ async def test_home_mode(hass, aioclient_mock):
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_reauth(hass, aioclient_mock):
+@pytest.mark.parametrize("migrated", [False, True])
+async def test_reauth(hass, aioclient_mock, migrated):
     """Reject the wrong account and reload after replacing the right key."""
     entry = add_entry(hass, {"42": "expired"})
+    if migrated:
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, "cluster_id": "42", "pending_cluster_id": True},
+            unique_id="42",
+        )
     aioclient_mock.get(PULL, status=401, json={"success": False})
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -337,6 +344,7 @@ async def test_reauth(hass, aioclient_mock):
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
     assert entry.data["user_cluster_relations"]["42"]["accesskey"] == "replacement"
+    assert entry.unique_id == entry.data["cluster_id"] == "90"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -471,3 +479,169 @@ async def test_delayed_first_refresh_updates_device_attributes(hass, aioclient_m
     assert state.state == "90" and state.attributes["shortname"] == "X"
     assert state.attributes["city"] == "Example"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("home_mode", [False, True])
+@pytest.mark.parametrize("mismatch", ["active", "cluster", "missing_relation"])
+async def test_mismatched_response_cannot_replace_account(
+    hass, aioclient_mock, home_mode, mismatch
+):
+    """Contradictory identity data must not supply permissions or alarm state."""
+    entry = add_entry(hass, {"42": "test-key"})
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "home_mode": home_mode}
+    )
+    original = data()
+    original["data"]["ucr_active"] = 42
+    original["data"]["user"]["access"] = {"management": True}
+    aioclient_mock.get(PULL, json=original)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    coord = hass.data[DOMAIN]["90"]["coordinator"]["42"]
+    snapshot = coord.data
+    assert coord.api.permissions.permissions["management"]
+    other = data(True)
+    other["data"]["user"]["access"] = {"management": True}
+    if mismatch == "active":
+        other["data"]["ucr_active"] = 43
+    elif mismatch == "cluster":
+        other["data"]["ucr"]["42"]["cluster_id"] = "91"
+    else:
+        other["data"]["ucr"] = {}
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(PULL, json=other)
+    await coord.async_refresh()
+    assert not coord.last_update_success
+    assert not coord.api.permissions.permissions
+    assert coord.data is snapshot and snapshot["alarm"]["open_alarms"] == 0
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_duplicate_account_across_installations(hass, aioclient_mock):
+    """Another server's relation must not take over a registered device ID."""
+    add_entry(hass, {"42": "test-key"})
+    other = data(True)
+    other["data"]["ucr"]["42"]["cluster_id"] = "91"
+    server = "https://other.invalid/"
+    aioclient_mock.get(server + "api/v2/pull/all", json=other)
+    flow = hass.config_entries.flow
+    menu = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    form = await flow.async_configure(menu["flow_id"], {"next_step_id": "accesskey"})
+    result = await flow.async_configure(
+        form["flow_id"],
+        {"base_api_url": server, "accesskey": "test-other", "home_mode": True},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "account_conflict"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+async def test_home_sensor_keeps_account_number_after_auth_failure(
+    hass, aioclient_mock
+):
+    entry = add_entry(hass, {"41": "expired", "42": "test-key"})
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "home_mode": True}
+    )
+    aioclient_mock.get(PULL + "?ucr=41", status=401, json={"success": False})
+    aioclient_mock.get(PULL + "?ucr=42", json=data(True))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    (sensor,) = hass.states.async_all("sensor")
+    assert sensor.state == "1" and sensor.name.endswith(" 2")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_home_mode_device_cleanup_preserves_accounts(hass, aioclient_mock):
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.diveracontrol import async_remove_config_entry_device
+
+    entry = add_entry(hass, {"42": "test-key", "43": "other-key"})
+    other = data()
+    other["data"]["ucr"] = {"43": {"cluster_id": "90", "name": "SyntheticUnit"}}
+    aioclient_mock.get(PULL + "?ucr=42", json=data())
+    aioclient_mock.get(PULL + "?ucr=43", json=other)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, "42"), entry.entry_id
+    )
+    assert device
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "home_mode": True}
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert await async_remove_config_entry_device(hass, entry, device)
+    assert set(entry.data["user_cluster_relations"]) == {"42", "43"}
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_existing_account_collision_fails_before_network(hass, aioclient_mock):
+    entry = add_entry(hass, {"42": "test-key"})
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="91",
+        version=VERSION,
+        minor_version=MINOR_VERSION,
+        data={
+            **entry.data,
+            "cluster_id": "91",
+            "base_api_url": "https://other.invalid/",
+        },
+    )
+    other.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    for conflict in (entry, other):
+        assert conflict.state is ConfigEntryState.SETUP_ERROR
+    assert aioclient_mock.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "old_unique_id,prior_migration", [("42", False), (None, False), ("42", True)]
+)
+async def test_offline_v1_migration_recovers_unit(
+    hass, aioclient_mock, old_unique_id, prior_migration
+):
+    """The legacy UCR fallback is not the unit ID of a newly reachable account."""
+    from custom_components.diveracontrol import async_migrate_entry
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Legacy",
+        unique_id=old_unique_id,
+        version=1,
+        minor_version=4,
+        data={
+            "api_key": "test-key",
+            "ucr_id": "42",
+            "integration_version": "1.4.1",
+            "base_api_url": BASE,
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.diveracontrol.DiveraAPIClient.request_access",
+        return_value=({"base": "cannot_connect"}, {}),
+    ):
+        assert await async_migrate_entry(hass, entry)
+    if prior_migration:
+        legacy = dict(entry.data)
+        legacy.pop("pending_cluster_id")
+        hass.config_entries.async_update_entry(entry, data=legacy)
+    aioclient_mock.get(PULL, json=data(True))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.unique_id == entry.data["cluster_id"] == "90"
+    assert "pending_cluster_id" not in entry.data
+    coord = hass.data[DOMAIN]["90"]["coordinator"]["42"]
+    assert coord.data["alarm"]["open_alarms"] == 1
+    assert coord.api.cluster_id == "90"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_startup_keeps_safe_error_category(hass, aioclient_mock, caplog):
+    entry = add_entry(hass, {"42": "test-key"})
+    aioclient_mock.get(PULL, status=429, json={"message": "synthetic-private"})
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "api_unavailable"
+    assert "synthetic-private" not in caplog.text

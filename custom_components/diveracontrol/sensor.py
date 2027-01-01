@@ -28,14 +28,18 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Divera sensors."""
 
-    _, coordinators, _ = get_cluster_coordinators_ucrs_from_config_hass(
+    _, coordinators, relations = get_cluster_coordinators_ucrs_from_config_hass(
         config_entry.data, hass
     )
     ucrs: list[DiveraCoordinator] = list(coordinators.values())
 
     if config_entry.data.get(D_HOME_MODE, False):
         async_add_entities(
-            [DiveraHomeAlarmSensor(ucr, index) for index, ucr in enumerate(ucrs, 1)]
+            [
+                DiveraHomeAlarmSensor(coordinators[uid], index)
+                for index, uid in enumerate(relations, 1)
+                if uid in coordinators
+            ]
         )
         return
 

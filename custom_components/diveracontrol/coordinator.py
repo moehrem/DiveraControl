@@ -6,7 +6,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -23,6 +23,7 @@ from .const import (
     D_UPDATE_INTERVAL_ALARM,
     D_UPDATE_INTERVAL_DATA,
     D_USERNAME,
+    DOMAIN,
     UPDATE_INTERVAL_ALARM,
     UPDATE_INTERVAL_DATA,
 )
@@ -84,7 +85,12 @@ class DiveraCoordinator(DataUpdateCoordinator):
             raise UpdateFailed("Missing Divera account configuration")
         try:
             self.api = DiveraAPI(
-                self.hass, self.ucr_id, accesskey, base_url, read_only=self.home_mode
+                self.hass,
+                self.ucr_id,
+                accesskey,
+                base_url,
+                read_only=self.home_mode,
+                cluster_id=self.cluster_id,
             )
         except Exception:  # noqa: BLE001 - keep request details out of HA logs
             raise UpdateFailed("Cannot initialize Divera client") from None
@@ -112,8 +118,18 @@ class DiveraCoordinator(DataUpdateCoordinator):
                 self.hass, data={D_UCR_ID: self.ucr_id}
             )
             raise ConfigEntryAuthFailed("Divera authentication failed") from None
-        except Exception:  # noqa: BLE001 - keep request details out of HA logs
+        except HomeAssistantError as err:
+            if err.translation_domain == DOMAIN and err.translation_key:
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key=err.translation_key,
+                    translation_placeholders=err.translation_placeholders,
+                ) from None
             raise UpdateFailed("Unable to refresh Divera data") from None
+        except Exception as err:  # noqa: BLE001 - never include private response data
+            raise UpdateFailed(
+                f"Invalid Divera update ({type(err).__name__})"
+            ) from None
 
         self.update_interval = self.interval_data[
             D_UPDATE_INTERVAL_ALARM if count else D_UPDATE_INTERVAL_DATA

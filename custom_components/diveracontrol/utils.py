@@ -14,6 +14,20 @@ from .const import D_CLUSTER_ID, D_COORDINATOR, D_RELATIONS_KEY, DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 
+def has_account_conflict(
+    hass: HomeAssistant, relations: Mapping[str, Any], entry_id: str | None = None
+) -> bool:
+    """UCR IDs are shared across platforms, including devices from older installs."""
+    ucr_ids = {str(uid) for uid in relations}
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.entry_id == entry_id:
+            continue
+        other = entry.data.get(D_RELATIONS_KEY)
+        if isinstance(other, dict) and any(str(uid) in ucr_ids for uid in other):
+            return True
+    return False
+
+
 def get_device_config_entry_ids(device: Any) -> tuple[str, ...]:
     """Return all config entry ids linked to a device.
 

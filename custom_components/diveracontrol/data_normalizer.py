@@ -10,10 +10,16 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
 
+import voluptuous as vol
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util.dt import parse_datetime
 
 from .const import DOMAIN
+from .utils import get_device_config_entry_ids
 
 
 class FieldNormalizer(ABC):
@@ -289,126 +295,84 @@ class IntNormalizer(FieldNormalizer):
         )
 
 
-class VehicleIdNormalizer(FieldNormalizer):
-    """Normalize vehicle IDs from entity IDs or direct IDs."""
+class BooleanNormalizer(FieldNormalizer):
+    """Use HA boolean conventions without accepting arbitrary nonzero numbers."""
 
-    def normalize(self, value: str | int | list[str | int] | None) -> list[int]:
-        """Extract vehicle IDs from entity IDs or direct vehicle IDs.
-
-        Args:
-            value: Entity ID(s) or vehicle ID(s)
-
-        Returns:
-            List of vehicle IDs as integers
-
-        Raises:
-            ServiceValidationError: If invalid format
-
-        """
-        if not value:
-            return []
-
-        vehicle_ids: list[int] = []
-
-        # Normalize to list
-        values = [value] if isinstance(value, (str, int)) else value
-
-        for item in values:
-            item_str = str(item)
-
-            # Handle comma-separated strings
-            if "," in item_str:
-                for sub_item in item_str.split(","):
-                    sub_item = sub_item.strip()
-                    if sub_item:
-                        vehicle_ids.append(self._extract_vehicle_id(sub_item))
-            else:
-                vehicle_ids.append(self._extract_vehicle_id(item_str))
-
-        return vehicle_ids
-
-    def _extract_vehicle_id(self, value: str) -> int:
-        """Extract vehicle ID from entity ID or direct ID.
-
-        Args:
-            value: Entity ID or vehicle ID as string
-
-        Returns:
-            Vehicle ID as integer
-
-        Raises:
-            ServiceValidationError: If extraction fails
-
-        """
+    def normalize(self, value: Any) -> bool | None:
+        """Leave omitted optional fields out of the resulting payload."""
+        if value is None:
+            return None
         try:
-            # Entity ID format: "select.<ucr>_vehicle_status_123456"
-            if "_" in value:
-                return int(value.split("_")[-1])
-            # Direct vehicle ID
-            return int(value)
-        except (ValueError, IndexError) as err:
+            if not isinstance(value, (str, bool)) and value not in (0, 1):
+                raise vol.Invalid("Invalid flag")
+            return cv.boolean(value)
+        except vol.Invalid:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
-                translation_key="invalid_vehicle_id_format",
-                translation_placeholders={"vehicle_id": value},
-            ) from err
+                translation_key="invalid_boolean",
+                translation_placeholders={"field": self.field_name},
+            ) from None
 
 
-class AlarmIdNormalizer(FieldNormalizer):
-    """Normalize alarm IDs from entity IDs or direct IDs."""
+class TargetIdNormalizer(FieldNormalizer):
+    """Resolve numeric targets or registered entities of the selected account."""
 
-    def normalize(self, value: str | int | list[str | int] | None) -> list[int]:
-        """Extract alarm IDs from entity IDs or direct IDs.
-
-        Args:
-            value: Entity ID(s) or alarm ID(s)
-
-        Returns:
-            List of alarm IDs as integers
-
-        Raises:
-            ServiceValidationError: If extraction fails
-        """
-        if not value:
+    def normalize(
+        self,
+        value: Any,
+        *,
+        hass: HomeAssistant | None = None,
+        device_id: str | None = None,
+    ) -> list[int]:
+        """Accept a scalar, CSV or list, preserving the order of distinct IDs."""
+        if value is None or value == "":
             return []
-
-        alarm_ids: list[int] = []
-        values = [value] if isinstance(value, (str, int)) else value
+        values = value if isinstance(value, list) else [value]
+        ids: dict[int, None] = {}
         for item in values:
-            item_str = str(item)
-            if "," in item_str:
-                for sub_item in item_str.split(","):
-                    sub_item = sub_item.strip()
-                    if sub_item:
-                        alarm_ids.append(self._extract_alarm_id(sub_item))
-            else:
-                alarm_ids.append(self._extract_alarm_id(item_str))
-        return alarm_ids
+            for part in str(item).split(","):
+                target = part.strip()
+                if target.isascii() and target.isdecimal():
+                    ids[int(target)] = None
+                    continue
+                if hass and device_id:
+                    resolved = self._from_registry(hass, device_id, target)
+                    if resolved is not None:
+                        ids[resolved] = None
+                        continue
+                key = "alarm_id" if self.field_name == "alarm_id" else "vehicle_id"
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key=f"invalid_{key}_format",
+                )
+        return list(ids)
 
-    def _extract_alarm_id(self, value: str) -> int:
-        """Extract alarm ID from entity ID or direct ID.
-
-        Args:
-            value: Entity ID or alarm ID as string
-
-        Returns:
-            Alarm ID as integer
-
-        Raises:
-            ServiceValidationError: If extraction fails
-        """
-        try:
-            # Entity ID format: "event.<ucr>_alarm_<alarm_id>"
-            if "_" in value:
-                return int(value.split("_")[-1])
-            # Direct alarm ID
-            return int(value)
-        except (ValueError, IndexError) as err:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_alarm_id_format",
-                translation_placeholders={"alarm_id": value},
-            ) from err
+    def _from_registry(
+        self, hass: HomeAssistant, device_id: str, target: str
+    ) -> int | None:
+        """Never derive a write target from a display name or entity_id suffix."""
+        entity = er.async_get(hass).async_get(target)
+        device = dr.async_get(hass).async_get(device_id)
+        if (
+            not entity
+            or not device
+            or entity.platform != DOMAIN
+            or entity.device_id != device_id
+            or entity.config_entry_id not in get_device_config_entry_ids(device)
+        ):
+            return None
+        alarm = self.field_name == "alarm_id"
+        if entity.domain not in ({"event"} if alarm else {"sensor", "select"}):
+            return None
+        marker = "_alarm_" if alarm else "_vehicle_status_"
+        ucr, _, raw_id = entity.unique_id.rpartition(marker)
+        if (
+            (DOMAIN, ucr) in device.identifiers
+            and raw_id.isascii()
+            and raw_id.isdecimal()
+        ):
+            return int(raw_id)
+        return None
 
 
 class DateTimeNormalizer(FieldNormalizer):
@@ -472,6 +436,32 @@ class DateTimeNormalizer(FieldNormalizer):
         )
 
 
+_BOOLEAN_FIELDS = (
+    "alarm_skip",
+    "archive",
+    "closed",
+    "destination",
+    "message_channel",
+    "newssurvey_custom_answers",
+    "newssurvey_multiple_answers",
+    "newssurvey_response_until",
+    "notification_filter_access",
+    "notification_filter_status",
+    "notification_filter_vehicle",
+    "priority",
+    "private_mode",
+    "send_call",
+    "send_mail",
+    "send_pager",
+    "send_push",
+    "send_sms",
+    "status_skip_geofence",
+    "status_skip_statusplan",
+    "survey",
+    "use_last_alarm",
+)
+
+
 class ServiceDataNormalizer:
     """Centralized service call data normalization."""
 
@@ -479,10 +469,11 @@ class ServiceDataNormalizer:
         """Initialize normalizer with field-specific normalizers."""
         self._normalizers: dict[str, FieldNormalizer] = {
             "device_id": DeviceIdNormalizer("device_id"),
+            **{name: BooleanNormalizer(name) for name in _BOOLEAN_FIELDS},
             # Integer list fields
             "group": IntListNormalizer("group"),
             "user_cluster_relation": IntListNormalizer("user_cluster_relation"),
-            "vehicle": VehicleIdNormalizer("vehicle"),
+            "vehicle": TargetIdNormalizer("vehicle"),
             "crew": IntListNormalizer("crew"),
             "answers": IntListNormalizer("answers"),
             "sorting": IntListNormalizer("sorting"),
@@ -490,8 +481,8 @@ class ServiceDataNormalizer:
             "status": IntNormalizer("status"),
             "id": IntNormalizer("id"),
             # Special fields
-            "vehicle_id": VehicleIdNormalizer("vehicle_id"),
-            "alarm_id": AlarmIdNormalizer("alarm_id"),
+            "vehicle_id": TargetIdNormalizer("vehicle_id"),
+            "alarm_id": TargetIdNormalizer("alarm_id"),
             # Datetime fields
             "ts_archive": DateTimeNormalizer("ts_archive"),
             "ts_publish": DateTimeNormalizer("ts_publish"),
@@ -499,7 +490,11 @@ class ServiceDataNormalizer:
         }
 
     def normalize(
-        self, data: dict[str, Any], *, alarm_filter: bool = False
+        self,
+        data: dict[str, Any],
+        *,
+        alarm_filter: bool = False,
+        hass: HomeAssistant | None = None,
     ) -> dict[str, Any]:
         """Normalize all fields in service call data.
 
@@ -525,7 +520,13 @@ class ServiceDataNormalizer:
         # Apply field-specific normalizers
         for field_name, normalizer in self._normalizers.items():
             if field_name in normalized:
-                if field_name == "status" and alarm_filter:
+                if isinstance(normalizer, TargetIdNormalizer):
+                    normalized[field_name] = normalizer.normalize(
+                        normalized[field_name],
+                        hass=hass,
+                        device_id=normalized["device_id"],
+                    )
+                elif field_name == "status" and alarm_filter:
                     value = normalized[field_name]
                     normalized[field_name] = IntListNormalizer(field_name).normalize(
                         [value] if isinstance(value, int) else value
@@ -543,7 +544,10 @@ _normalizer = ServiceDataNormalizer()
 
 
 def normalize_service_call_data(
-    data: dict[str, Any], *, alarm_filter: bool = False
+    data: dict[str, Any],
+    *,
+    alarm_filter: bool = False,
+    hass: HomeAssistant | None = None,
 ) -> dict[str, Any]:
     """Normalize service call data from various sources.
 
@@ -565,4 +569,4 @@ def normalize_service_call_data(
         ServiceValidationError: If data format is invalid
 
     """
-    return _normalizer.normalize(data, alarm_filter=alarm_filter)
+    return _normalizer.normalize(data, alarm_filter=alarm_filter, hass=hass)

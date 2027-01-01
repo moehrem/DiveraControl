@@ -274,9 +274,10 @@ def _resolve_alarm_id(
         ServiceValidationError: If no alarm ID can be resolved.
     """
     if data.get("use_last_alarm"):
-        last_alarm = coordinator.data.get(D_ALARM, {}).get(D_LAST_ALARM) or {}
-        alarm_id = last_alarm.get("id")
-        if not alarm_id:
+        alarm = coordinator.data.get(D_ALARM, {})
+        last_alarm = alarm.get(D_LAST_ALARM) or {}
+        alarm_id = str(last_alarm.get("id", ""))
+        if not alarm.get("items") or not alarm_id.isascii() or not alarm_id.isdecimal():
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="no_last_alarm",
@@ -306,6 +307,7 @@ def _prepare_data(
 
     data: dict[str, Any] = normalize_service_call_data(
         call_data,
+        hass=hass,
         alarm_filter=validation_rules is POST_ALARM_VALIDATION_RULES
         or validation_rules is PUT_ALARM_VALIDATION_RULES,
     )
@@ -470,6 +472,42 @@ async def _refresh_after_write(coordinator: DiveraCoordinator) -> AsyncIterator[
     await coordinator.async_request_refresh()
 
 
+async def _write_vehicles(
+    coordinator: DiveraCoordinator,
+    api: DiveraAPI,
+    vehicle_ids: list[int],
+    write: Callable[[int], Coroutine[Any, Any, None]],
+) -> None:
+    """Check all targets before writing, and reconcile partial success once."""
+    if not all(api.permissions.can_write_vehicle_status(uid) for uid in vehicle_ids):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="vehicle_write_denied"
+        )
+    completed: list[int] = []
+    try:
+        for uid in vehicle_ids:
+            await write(uid)
+            completed.append(uid)
+    except HomeAssistantError as err:
+        if completed:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="vehicle_partial_write",
+                translation_placeholders={
+                    "completed": ", ".join(map(str, completed)),
+                    "failed": str(uid),
+                    "pending": ", ".join(map(str, vehicle_ids[len(completed) + 1 :]))
+                    or "–",
+                },
+            ) from err
+        if err.translation_key == "api_write_unknown":
+            await coordinator.async_request_refresh()
+        raise
+    finally:
+        if completed:
+            await coordinator.async_request_refresh()
+
+
 async def handle_post_vehicle_status(
     hass: HomeAssistant,
     call: ServiceCall,
@@ -497,9 +535,12 @@ async def handle_post_vehicle_status(
     if not isinstance(vehicle_ids_raw, list):
         raise ServiceValidationError("Invalid vehicle type")
     vehicle_ids: list[int] = vehicle_ids_raw
-    async with _refresh_after_write(coordinator):
-        for vehicle in vehicle_ids:
-            await api.post_vehicle_status(vehicle, payload)
+    await _write_vehicles(
+        coordinator,
+        api,
+        vehicle_ids,
+        lambda vehicle: api.post_vehicle_status(vehicle, payload),
+    )
 
 
 async def handle_post_alarm(
@@ -707,9 +748,12 @@ async def handle_post_using_vehicle_property(
 
     payload = _build_payload(data, keys=None, exclude_keys={"vehicle"})
 
-    async with _refresh_after_write(coordinator):
-        for vehicle in vehicle_ids:
-            await api.post_using_vehicle_property(vehicle, payload)
+    await _write_vehicles(
+        coordinator,
+        api,
+        vehicle_ids,
+        lambda vehicle: api.post_using_vehicle_property(vehicle, payload),
+    )
 
 
 async def handle_post_using_vehicle_crew(
@@ -757,9 +801,12 @@ async def handle_post_using_vehicle_crew(
                 translation_placeholders={"mode": data.get("mode", "")},
             )
 
-    async with _refresh_after_write(coordinator):
-        for vehicle in vehicle_ids:
-            await api.post_using_vehicle_crew(vehicle, data["mode"], payload)
+    await _write_vehicles(
+        coordinator,
+        api,
+        vehicle_ids,
+        lambda vehicle: api.post_using_vehicle_crew(vehicle, data["mode"], payload),
+    )
 
 
 async def handle_post_news(

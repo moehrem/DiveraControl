@@ -75,7 +75,8 @@
       "merge_successful": "User added to unit.",
       "reauth_successful": "API key renewed.",
       "already_configured": "Already configured.",
-      "settings_mismatch": "The API address and home mode must match the existing unit."
+      "settings_mismatch": "The API address and home mode must match the existing unit.",
+      "account_conflict": "This user relation ID already belongs to another unit. The devices cannot be distinguished safely."
     }
   },
   "options": {
@@ -431,10 +432,10 @@
       "message": "Invalid type for {field}, must be {expected_type}, not {type}"
     },
     "invalid_vehicle_id_format": {
-      "message": "Invalid format for vehicle ID {vehicle}, must be an integer or comma-separated list of integers"
+      "message": "Choose a vehicle entity belonging to the selected device or provide a numeric vehicle ID."
     },
     "invalid_alarm_id_format": {
-      "message": "Invalid format for alarm ID {alarm_id}, must be an integer or comma-separated list of integers"
+      "message": "Choose an alarm entity belonging to the selected device or provide a numeric alarm ID."
     },
     "no_vehicles_selected": {
       "message": "Recipient selection vehicles, but no vehicles selected. Please select at least one vehicle"
@@ -477,6 +478,18 @@
     },
     "no_message_text": {
       "message": "Enter the message text."
+    },
+    "vehicle_write_denied": {
+      "message": "Permission missing for at least one vehicle. No changes were sent."
+    },
+    "vehicle_partial_write": {
+      "message": "Confirmed vehicles include {completed}. Vehicle {failed} was not confirmed. Remaining requests were not sent ({pending}). Check the status before retrying."
+    },
+    "account_conflict": {
+      "message": "This user relation ID already belongs to another unit. The devices cannot be distinguished safely."
+    },
+    "invalid_boolean": {
+      "message": "Specify a boolean for {field}."
     }
   },
   "services": {

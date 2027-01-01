@@ -3,7 +3,6 @@
 from typing import Any
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
@@ -27,7 +26,6 @@ class DiveraUserStatusSelect(BaseDiveraEntity, SelectEntity):
         """Initialize user status select entity."""
         super().__init__(coordinator)
 
-        self._selected_status_id: str | None = None
         self.entity_id = f"select.{self.ucr_id}_user_status"
         self._attr_unique_id = f"{self.ucr_id}_user_status"
         self._attr_has_entity_name = True
@@ -81,12 +79,6 @@ class DiveraUserStatusSelect(BaseDiveraEntity, SelectEntity):
             if permissions.can_write_user_status(status_id)
         ]
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Drop the optimistic selection once Divera delivers fresh data."""
-        self._selected_status_id = None
-        super()._handle_coordinator_update()
-
     @property
     def options(self) -> list[str]:
         """Return available select options."""
@@ -101,9 +93,6 @@ class DiveraUserStatusSelect(BaseDiveraEntity, SelectEntity):
     @property
     def current_option(self) -> str | None:
         """Return currently selected option."""
-        if self._selected_status_id is not None:
-            return self._status_label(self._selected_status_id)
-
         current_id = self._current_status_id_from_user()
         if current_id is None:
             return None
@@ -131,9 +120,6 @@ class DiveraUserStatusSelect(BaseDiveraEntity, SelectEntity):
             blocking=True,
             context=self._context,
         )
-
-        self._selected_status_id = status_id
-        self.async_write_ha_state()
 
 
 class DiveraVehicleStatusSelect(BaseDiveraEntity, SelectEntity):

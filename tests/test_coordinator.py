@@ -248,3 +248,25 @@ async def test_partial_auth_failure_leaves_other_account_running(
         assert result["description_placeholders"]["username"] == "41"
         hass.config_entries.flow.async_abort(flows[0]["flow_id"])
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    "category,details",
+    [
+        ("api_unavailable", {"status": "503"}),
+        ("api_connect_failed", {"method": "GET", "details": "DNS"}),
+    ],
+)
+async def test_refresh_preserves_safe_error_category(coordinator, category, details):
+    from homeassistant.exceptions import ConfigEntryNotReady
+
+    coordinator.api = AsyncMock()
+    coordinator.api.get_pull_all.side_effect = ConfigEntryNotReady(
+        translation_domain=DOMAIN,
+        translation_key=category,
+        translation_placeholders=details,
+    )
+    with pytest.raises(UpdateFailed) as err:
+        await coordinator._async_update_data()
+    assert err.value.translation_key == category
+    assert err.value.translation_placeholders == details

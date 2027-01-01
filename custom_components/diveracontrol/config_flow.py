@@ -30,6 +30,7 @@ from .schemas import (
     get_multi_cluster_form_schema,
     replacement_key_schema,
 )
+from .utils import has_account_conflict
 
 # Abort reasons
 ABORT_REASON_NO_HUBS = "no_new_hubs_found"
@@ -345,6 +346,13 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
             for ucr_id, relation_data in raw_relations.items()
             if isinstance(relation_data, dict)
         }
+
+        if has_account_conflict(
+            self.hass,
+            new_relations,
+            existing_config_entry.entry_id if existing_config_entry else None,
+        ):
+            return self.async_abort(reason="account_conflict")
 
         # Case 1: Create new cluster entry
         if existing_config_entry is None:

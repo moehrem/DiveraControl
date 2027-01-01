@@ -188,3 +188,22 @@ async def test_unconfirmed_write_is_unknown(hass, aioclient_mock, body, caplog):
     assert error.value.translation_key == "api_write_unknown"
     assert MARKER not in caplog.text
     assert aioclient_mock.call_count == 1
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+async def test_connector_failure_precedes_write(hass, method):
+    """A failed connection cannot have delivered an alarm."""
+    client = DiveraAPIClient(hass, BASE)
+    failure = ClientConnectorDNSError(
+        MagicMock(host="example.invalid", port=443, ssl=True), OSError(-2, MARKER)
+    )
+    with patch.object(
+        client._session.connector, "connect", side_effect=failure
+    ) as connect, patch.object(aiohttp.ClientRequest, "send") as send, pytest.raises(
+        ConfigEntryNotReady
+    ) as err:
+        await client._request("alarms", method, payload={"title": MARKER})
+    assert err.value.translation_key == "api_connect_failed"
+    assert MARKER not in "".join(traceback.format_exception(err.value))
+    connect.assert_awaited_once()
+    send.assert_not_called()

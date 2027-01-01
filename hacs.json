@@ -1,5 +1,6 @@
 {
-    "name": "DiveraControl",
+  "name": "DiveraControl",
+  "homeassistant": "2026.9.4",
   "country": ["AT", "CH", "DE"],
   "zip_release": true,
   "filename": "DiveraControl.zip"
