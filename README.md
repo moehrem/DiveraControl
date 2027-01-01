@@ -143,6 +143,14 @@ Folgende Divera-Endpunkte sind **nicht geplant**:
 ## ⚙️ Einrichtung
 
 ---
+### Heimmodus für eine reine Anzeige
+
+Wähle bei der Einrichtung oder in den Einheiteneinstellungen **Heimmodus**. Er gilt für alle Nutzer dieser Einheit. Pro Zugang erscheint nur die Anzahl offener Alarme. Bei fehlenden oder ungültigen Alarmdaten gilt der Zustand als unbekannt oder nicht verfügbar. Verwende nur einen bekannten Zahlenwert für Automationen. Die Anzeige ersetzt keine Alarmierung.
+
+Die Integration empfängt weiterhin die vollständige Antwort von `pull/all`. Im Heimmodus speichert der Koordinator nur die Anzahl. Es gibt keine zusätzlichen Fahrzeugabfragen, persönlichen Geräte, Alarmereignisse, Tracker, Kalender oder Schreibzugriffe. Home Assistant speichert weiterhin Kontodaten und Schlüssel. Verwende einen freigegebenen Zugang mit minimalen Rechten und schütze die Sicherungen. Einheitenname und Benutzerzuordnung bleiben in der Konfiguration sichtbar.
+
+Der Vollmodus bleibt voreingestellt. Er kann Einsatzdaten in Zuständen, Attributen, Ereignissen, Automationsspuren und im wiederherstellbaren letzten Alarm enthalten. Ein Wechsel zum Heimmodus löscht keine alten Registereinträge, Verlaufsdaten oder Sicherungen. Wähle den Heimmodus gleich bei der ersten Einrichtung und prüfe beim Wechsel bestehende Automationen.
+
 ### 🔑 Authentifizierung
 
 Für die Einrichtung werden **Benutzername & Passwort** oder ein **API-Schlüssel** benötigt.
@@ -158,7 +166,7 @@ Für die Einrichtung werden **Benutzername & Passwort** oder ein **API-Schlüsse
 > **Hinweis:**
 > - Für eine **volle Berechtigungssteuerung** sollten **persönliche oder Monitornutzer** verwendet werden.
 > - System-/Fahrzeugnutzer funktionieren **technisch**, unterliegen aber **Divera-internen Beschränkungen** (z. B. Rückgabe von TETRAcontrol-Daten).
-> - Falls die Anmeldung mit Benutzername/Passwort fehlschlägt, wird **automatisch der API-Schlüssel abgefragt**.
+> - Wähle den API-Schlüssel direkt im ersten Schritt. Nach abgelehnter Passwortanmeldung erscheint dieselbe Eingabemaske.
 
 #### 🔑 API-Schlüssel
 Der Schlüssel findet sich:
@@ -182,7 +190,7 @@ Die Intervalle werden **je Einheit** konfiguriert:
 > **Hinweis:**
 > - Die Integration fragt **regelmäßig aktiv** Daten bei Divera ab.
 > - **Minimalwert: 5s** (kürzere Intervalle sind nicht möglich, um die Serverlast zu begrenzen).
-> - Für **Echtzeit-Updates** → [Webhooks](#-webhooks-für-echtzeit-updates) nutzen.
+> - Nur offene Alarme aktivieren das kürzere Intervall. Bei einer Störung kann der angezeigte Stand veraltet sein.
 
 ---
 ### 📅 Kalenderfilter pro Benutzer
@@ -203,22 +211,11 @@ Beim Upgrade werden vorhandene Benutzer automatisch mit deaktivierten Standardfi
 
 ### 🌐 Basis-URL
 
-Die Basis-Adresse der Divera-Instanz kann **individuell angepasst** werden.
-**Standard:** `https://app.divera247.com` (für Divera-gehostete Instanzen).
+Standard ist `https://app.divera247.com/`. Verwende nur vertrauenswürdige HTTPS-Adressen ohne eingebettete Zugangsdaten, Abfrage oder Fragment. Weiterleitungen sind gesperrt. Der Schlüssel wird als URL-Parameter übertragen. Vermeide URL-Protokolle auf Proxys. Für einen Serverwechsel oder eine bisherige HTTP-Adresse richte die Einheit mit dem endgültigen HTTPS-Ziel und frischen Zugangsdaten neu ein.
 
----
 ### 🔁 Re-Konfiguration
 
-Jede Einheit kann über den **Zahnradbutton** neu konfiguriert werden.
-Es wird unterschieden zwischen:
-
-#### **🏢 Einheiteneinstellungen** (gelten für alle Nutzer der Einheit)
-- Abfrageintervalle (außerhalb/während Einsätzen)
-- Basis-URL
-
-#### **👤 Benutzereinstellungen** (nutzerindividuell)
-- **API-Schlüssel** (für System-/Monitor-/Fahrzeugnutzer)
-- **Benutzername/Passwort** (für persönliche Nutzer)
+Über das Zahnrad der Einheit änderst du beide Intervalle und den Heimmodus. Ein neuer API-Schlüssel muss zur bisherigen Einheit und Nutzerzuordnung passen. Bei abgewiesenem Schlüssel (HTTP 401) bietet Home Assistant die erneute Anmeldung an. Gesunde Konten derselben Einheit laufen weiter. Bei vorübergehenden Ausfällen versucht Home Assistant den Abruf erneut.
 
 ---
 ---
@@ -234,7 +231,7 @@ Es werden für jedes Gerät/jeden Nutzer verschiedene Aktionen bereitgestellt. D
 | **Alarm erstellen**                 | `title`, `message`, `priority`          | Erstellt einen neuen Alarm               | Admin/Einheitenbesitzer    |
 | **Alarm ändern**                    | `alarm_id`, `title`, `message`          | Bearbeitet einen bestehenden Alarm       | Admin                     |
 | **Alarm öffnen/schließen**          | `alarm_id`, `status`                    | Ändert den Alarmstatus                   | Admin                     |
-| **Alarm bestätigen**              | `alarm_id`, `text`                      | Einsatzrückmeldung zu einem Alarm        | Alle Nutzer              |
+| **Alarm bestätigen** | `alarm_id`, `id`, `note` | Einsatzrückmeldung | Alarmberechtigung |
 | **Nutzerstatus setzen**             | `status_id`                             | Ändert den Status des Nutzers            | Persönlicher Nutzer       |
 | **Nachricht senden**                | `channel_id`, `message`                 | Sendet eine Nachricht                     | Abhängig vom Kanal         |
 | **Mitteilung erstellen**            | `title`, `message`, `recipients`        | Erstellt eine Mitteilung                 | Admin                     |
@@ -263,13 +260,12 @@ Die Integration stellt Auslöser zu jedem Gerät/Nutzer bereit. Sie können in *
 | **Alarm geschlossen**           | Ein offener Alarm wurde geschlossen   |
 | **Alle Alarme geschlossen**     | Der letzte offene Alarm wurde geschlossen oder archiviert |
 
-Zu jedem Auslöser stehen in der Automation die **Alarmdaten** (z. B. Titel, Priorität, Adresse) als Trigger-Variablen zur Verfügung.
+Einzelne Alarmereignisse enthalten im Vollmodus Alarmdaten. „Alle Alarme geschlossen“ enthält keine einzelnen Alarmdaten. Der erste vollständige Abruf nach dem Laden setzt den Ausgangszustand. Bereits offene Alarme, auch während einer Unterbrechung eingegangene, sind im Zähler sichtbar und lösen kein neues Geräteereignis „Alarm geöffnet“ aus.
 
----
 #### ⚠️ Wichtige Hinweise zu Aktionen
-- **Lokale Aktualisierung:** Änderungen bestehender Daten (z. B. Fahrzeugposition) werden **sofort lokal** in Home Assistant umgesetzt. Keine Wartezeit auf Divera-Sync!
-- **Neue Datensätze:** Werden **zuerst in Divera erstellt** und dann mit Home Assistant synchronisiert.
-- **Berechtigungen:** Aktionen sind **technisch für alle Nutzer verfügbar**, werden aber **vor Ausführung geprüft** und bei fehlenden Rechten abgebrochen.
+
+- Direkte Schreibaktionen und Änderungen über Auswahlfelder erfordern HA-Administratorrechte. Automationen ohne Benutzerkontext können weiterhin schreiben. Prüfe deshalb, wer sie auslösen darf. Für alle gelten die DIVERA-Rechte, der Heimmodus und die letzte erfolgreiche Aktualisierung. Nach einem fehlgeschlagenen Abruf sind Änderungen bis zur Erholung gesperrt.
+- Nach einer Schreibanfrage mit unklarem Ergebnis wird der Zustand erneut abgefragt. Die Integration sendet den Auftrag nicht automatisch erneut. Prüfe DIVERA, bevor du manuell wiederholst.
 - **Entitäten:** Steuerelemente (z. B. Nutzerstatus, Fahrzeugstatus) werden **nur für Nutzer mit entsprechenden Schreibrechten** erstellt; andernfalls werden **read-only Sensoren** angelegt. Änderungen der Divera-Berechtigungen werden **dynamisch** übernommen.
 
 ---
@@ -289,46 +285,13 @@ Die Integration erzeugt **dynamisch Entitäten** je Einheit:
 ---
 ## ⁉️ Fehleranalyse
 
-| **Methode**               | **Beschreibung**                          | **Achtung** |
-|---------------------------|------------------------------------------|-------------|
-| **Debug-Protokoll**       | Aktiviert erweiterte Logs in Home Assistant | Loglevel wird auf *Debug* gesetzt |
-| **Diagnosedaten**         | Herunterladbar im Kontextmenü der Einheit | Enthält **alle lokalen Daten** (inkl. personenbezogener Daten!) |
+Die Integrationsdiagnose enthält nur Version, Heimmodus, Intervalle und Zähler für Konten und Aktualisierungen. Überprüfe auch die von Home Assistant ergänzten Informationen. Teile keine Rohprotokolle, Diagnosedateien oder Screenshots mit echten Einsatzdaten. Nutze erfundene Beispiele.
 
-> **⚠️ Wichtig:**
-> - In Diagnosedaten wird **nur `accesskey` maskiert**.
-> - **Alle anderen Daten** (Nutzerdaten, Alarminhalte inkl. Patienteninformationen, Klarnamen von Einsatzkräften, etc.) sind **unverschlüsselt** enthalten.
-> - **Nie ungefiltert weitergeben!**
+### Zusätzliche Aktualisierungen
 
----
----
-## 💡 Praxistipps
+Im Vollmodus kann eine HA-Automation mit einem Webhook die Aktion „Datenaktualisierung anfordern“ auslösen. Die periodischen Abfragen laufen weiter. Für die normale Einrichtung ist kein eingehender Webhook erforderlich.
 
----
-### 🔄 Webhooks für Echtzeit-Updates
-
-**Problem:** Standardmäßig fragt DiveraControl Daten **in Intervallen** ab – wenig elegant, aber von Divera freigegeben.
-**Lösung:** Webhooks für **sofortige Updates** nutzen.
-
-#### ✅ Voraussetzungen
-- **Verwaltungsberechtigung** für die Divera-Einheit
-
-#### 🔧 Einrichtung
-1. **Webhook als Auslöser** einer Automation in Home Assistant einrichten.
-2. **Aktion:** *"DiveraControl: Datenaktualisierung anfordern"* auswählen.
-3. Webhook-URL in Divera hinterlegen.
-
-> **Vorteil:** Keine regelmäßigen Abfragen mehr nötig – Updates erfolgen **on-demand**.
-
-> **Hinweis:** Es handelt sich **nicht um ein eigenes Webhook-Feature der Integration**, sondern um den generischen Webhook-Trigger von Home Assistant in Kombination mit der Aktion *"Datenaktualisierung anfordern"*.
-
-### 🔁 Alarmstatus als AUslöser für Automationen
-
-**Problem:** Alarme sind dynamische Ereignisse, sodass Automationen nicht auf konkrete Alarme (Entitäten) reagieren können.
-**Lösung:** Nutze Alarmereignisse als Auslöser für Automationen. DiveraControl feuert verschiedene Ereignisse, abhängig vom Status des Alarms, Details [siehe hier](https://github.com/moehrem/DiveraControl/tree/vibe/alarm-feed-event#-ausl%C3%B6ser).
-
-#### 🔧 Einrichtung
-1. **Gerät als Auslöser** einer Automation in Home Assistant einrichten. **Wichtig:** Das Gerät muss "Nach Typ" ausgewählt werden, da sonst die Auslöser nicht angezeigt werden!
-2. **Auslöser** wählen.
+Bei großen Fahrzeugbeständen können Zusatzattribute fehlen. Die Abfragen teilen sich zwei Sekunden und laufen mit höchstens vier parallelen Anfragen pro Konto. Veraltete Werte werden nicht übernommen.
 
 ---
 

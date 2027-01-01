@@ -23,30 +23,11 @@ A clear and concise description of what actually happened.
 3. Configure '....'
 4. See error
 
-## Log Information
-**Home Assistant Core Log:**
-```
-# Please include relevant log entries from Home Assistant
-# Check for private data (i.e. API-Keys, Names, E-Mailaddresses) before posting!
-# Go to Settings > System > Logs and filter for "diveracontrol"
-# Or check /config/home-assistant.log
+## Environment and diagnostics
 
-[timestamp] ERROR (MainThread) [custom_components.diveracontrol] ...
-```
+Include Home Assistant and DiveraControl versions, the mode, whether this happened during setup or an update, and the error category. Describe the steps with fictional data.
 
-**Debug Logs:**
-```
-# Enabled debug logging for diveracontrol, reproduce the issue and stop debug logging.
-# You'll receive a textfile with a lot of information including all your Divera-unit-data.
-# Please check that for private data (i.e. API-Keys, Names, E-Mailaddresses)! Then upload that file.
-```
-
-## Screenshots/Additional Context
-**Screenshots**
-If applicable, add a screenshots of the issue for better understanding.
-
-**Additional context**
-Add any other context about the problem here.
+Do not upload raw logs, diagnostic files, traces, or screenshots with real deployment data. Remove keys, URLs, names, unit identifiers, addresses, coordinates and alarm content. If needed, copy only the relevant technical counters from the integration diagnostics.
 
 ## Troubleshooting Attempted
 - [ ] Restarted Home Assistant
