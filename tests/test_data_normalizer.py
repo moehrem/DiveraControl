@@ -7,7 +7,6 @@ import pytest
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.diveracontrol.data_normalizer import (
-    AlarmIdNormalizer,
     CrewIDNormalizer,
     DateTimeNormalizer,
     DeviceIdNormalizer,
@@ -16,7 +15,7 @@ from custom_components.diveracontrol.data_normalizer import (
     IntNormalizer,
     ServiceDataNormalizer,
     StrListNormalizer,
-    VehicleIdNormalizer,
+    TargetIdNormalizer,
     normalize_service_call_data,
 )
 
@@ -210,93 +209,93 @@ class TestIntNormalizer:
 
 
 class TestVehicleIdNormalizer:
-    """Test VehicleIdNormalizer class."""
+    """Test TargetIdNormalizer class."""
 
     def test_normalize_list_of_ints(self) -> None:
         """Test normalizing a list of vehicle IDs."""
-        normalizer = VehicleIdNormalizer("vehicle_id")
+        normalizer = TargetIdNormalizer("vehicle_id")
         result = normalizer.normalize([1, 2, 3])
         assert result == [1, 2, 3]
 
     def test_normalize_list_of_strings(self) -> None:
         """Test normalizing a list of string vehicle IDs."""
-        normalizer = VehicleIdNormalizer("vehicle_id")
+        normalizer = TargetIdNormalizer("vehicle_id")
         result = normalizer.normalize(["1", "2", "3"])
         assert result == [1, 2, 3]
 
     def test_normalize_entity_id_format(self) -> None:
         """Test normalizing legacy entity IDs like 'sensor.vehicle_123456'."""
-        normalizer = VehicleIdNormalizer("vehicle_id")
-        result = normalizer.normalize("sensor.vehicle_123456")
-        assert result == [123456]
+        normalizer = TargetIdNormalizer("vehicle_id")
+        with pytest.raises(ServiceValidationError):
+            normalizer.normalize("sensor.vehicle_123456")
 
     def test_normalize_select_entity_id_format(self) -> None:
         """Test normalizing current entity IDs like 'select.ucr_vehicle_status_123'."""
-        normalizer = VehicleIdNormalizer("vehicle")
-        result = normalizer.normalize("select.123456_vehicle_status_123456")
-        assert result == [123456]
+        normalizer = TargetIdNormalizer("vehicle")
+        with pytest.raises(ServiceValidationError):
+            normalizer.normalize("select.123456_vehicle_status_123456")
 
     def test_normalize_single_int_string(self) -> None:
         """Test normalizing a single integer as string."""
-        normalizer = VehicleIdNormalizer("vehicle_id")
+        normalizer = TargetIdNormalizer("vehicle_id")
         result = normalizer.normalize("42")
         assert result == [42]
 
     def test_normalize_comma_separated_string(self) -> None:
         """Test normalizing a comma-separated string of vehicle IDs."""
-        normalizer = VehicleIdNormalizer("vehicle_id")
+        normalizer = TargetIdNormalizer("vehicle_id")
         result = normalizer.normalize("1,2,3")
         assert result == [1, 2, 3]
 
     def test_normalize_none(self) -> None:
         """Test normalizing None returns empty list."""
-        normalizer = VehicleIdNormalizer("vehicle_id")
+        normalizer = TargetIdNormalizer("vehicle_id")
         result = normalizer.normalize(None)
         assert result == []
 
     def test_normalize_invalid_format_raises(self) -> None:
         """Test that invalid format raises ServiceValidationError."""
-        normalizer = VehicleIdNormalizer("vehicle_id")
+        normalizer = TargetIdNormalizer("vehicle_id")
         with pytest.raises(ServiceValidationError):
             normalizer.normalize("invalid_id")
 
 
-class TestAlarmIdNormalizer:
-    """Test AlarmIdNormalizer class."""
+class TestTargetIdNormalizer:
+    """Test TargetIdNormalizer class."""
 
     def test_normalize_entity_id_format(self) -> None:
         """Test normalizing entity IDs like 'event.123456_alarm_789'."""
-        normalizer = AlarmIdNormalizer("alarm_id")
-        result = normalizer.normalize("event.123456_alarm_789")
-        assert result == [789]
+        normalizer = TargetIdNormalizer("alarm_id")
+        with pytest.raises(ServiceValidationError):
+            normalizer.normalize("event.123456_alarm_789")
 
     def test_normalize_list_of_ints(self) -> None:
         """Test normalizing a list of alarm IDs."""
-        normalizer = AlarmIdNormalizer("alarm_id")
+        normalizer = TargetIdNormalizer("alarm_id")
         result = normalizer.normalize([1, 2, 3])
         assert result == [1, 2, 3]
 
     def test_normalize_single_int(self) -> None:
         """Test normalizing a single integer alarm ID."""
-        normalizer = AlarmIdNormalizer("alarm_id")
+        normalizer = TargetIdNormalizer("alarm_id")
         result = normalizer.normalize(789)
         assert result == [789]
 
     def test_normalize_comma_separated_string(self) -> None:
         """Test normalizing a comma-separated string of alarm IDs."""
-        normalizer = AlarmIdNormalizer("alarm_id")
+        normalizer = TargetIdNormalizer("alarm_id")
         result = normalizer.normalize("1,2,3")
         assert result == [1, 2, 3]
 
     def test_normalize_none(self) -> None:
         """Test normalizing None returns empty list."""
-        normalizer = AlarmIdNormalizer("alarm_id")
+        normalizer = TargetIdNormalizer("alarm_id")
         result = normalizer.normalize(None)
         assert result == []
 
     def test_normalize_invalid_format_raises(self) -> None:
         """Test that invalid format raises ServiceValidationError."""
-        normalizer = AlarmIdNormalizer("alarm_id")
+        normalizer = TargetIdNormalizer("alarm_id")
         with pytest.raises(ServiceValidationError):
             normalizer.normalize("invalid_id")
 
@@ -386,7 +385,7 @@ class TestServiceDataNormalizer:
         normalizer = ServiceDataNormalizer()
         data = {"device_id": "test_device", "vehicle": "1,2,3"}
         result = normalizer.normalize(data)
-        # vehicle uses VehicleIdNormalizer which returns list[int]
+        # vehicle uses TargetIdNormalizer which returns list[int]
         assert result["vehicle"] == [1, 2, 3]
 
     def test_normalize_group_field(self) -> None:
@@ -465,3 +464,89 @@ class TestNormalizeServiceCallData:
         assert result["status"] == 5
         assert result["ts_archive"] == 1700000000
         assert result["ts_publish"] == 1700000001
+
+
+def test_ui_number_selectors_normalize_integer_values_only():
+    normalizer = ServiceDataNormalizer()
+    result = normalizer.normalize(
+        {"device_id": ["device"], "vehicle": 42, "status": 3.0, "id": 2.0}
+    )
+    assert result == {"device_id": "device", "vehicle": [42], "status": 3, "id": 2}
+    for invalid in [True, 1.5, ["2", "3"]]:
+        with pytest.raises(ServiceValidationError):
+            normalizer.normalize({"device_id": "device", "id": invalid})
+
+
+@pytest.mark.parametrize(
+    "domain,field,kind",
+    [
+        ("select", "vehicle", "vehicle_status"),
+        ("sensor", "vehicle", "vehicle_status"),
+        ("event", "alarm_id", "alarm"),
+    ],
+)
+async def test_registered_target_uses_stable_identity(hass, domain, field, kind):
+    """Resolve renamed targets and reject mismatched accounts or integrations."""
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from custom_components.diveracontrol.const import DOMAIN
+
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "42")}
+    )
+    registry = er.async_get(hass)
+
+    def register(platform, uid):
+        return registry.async_get_or_create(
+            domain, platform, uid, config_entry=entry, device_id=device.id
+        ).entity_id
+
+    target = register(DOMAIN, f"42_{kind}_111")
+    renamed = registry.async_update_entity(target, new_entity_id=f"{domain}.renamed_2")
+
+    def resolve(entity_id, device_id=device.id):
+        return normalize_service_call_data(
+            {"device_id": device_id, field: entity_id}, hass=hass
+        )[field]
+
+    assert resolve(renamed.entity_id) == [111]
+    with pytest.raises(ServiceValidationError):
+        resolve(renamed.entity_id, "wrong-device")
+    for invalid in [
+        target,
+        register("other", f"42_{kind}_222"),
+        register(DOMAIN, f"43_{kind}_333"),
+        register(DOMAIN, "42_unrelated_111"),
+    ]:
+        with pytest.raises(ServiceValidationError):
+            resolve(invalid)
+
+
+def test_all_service_boolean_selectors_normalize_text():
+    """A textual false must not enable delivery channels, filters or a survey."""
+    from pathlib import Path
+    from homeassistant.util.yaml import load_yaml_dict
+
+    services = load_yaml_dict(
+        Path(__file__).parents[1] / "custom_components/diveracontrol/services.yaml"
+    )
+    flags = {
+        name: "false"
+        for service in services.values()
+        for name, field in service.get("fields", {}).items()
+        if "boolean" in field.get("selector", {})
+    }
+    assert "use_last_alarm" in flags and "send_sms" in flags
+    normalized = normalize_service_call_data({"device_id": "test", **flags})
+    assert all(normalized[name] is False for name in flags)
+
+
+def test_null_optional_delivery_flag_is_omitted():
+    from custom_components.diveracontrol.service import _build_payload
+
+    data = normalize_service_call_data(
+        {"device_id": "test", "send_sms": None, "send_push": "false"}
+    )
+    assert _build_payload(data, keys=None) == {"send_push": False}

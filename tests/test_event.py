@@ -171,3 +171,59 @@ async def test_alarm_event_does_not_refire_triggered_after_restart(
 
     assert alarm.state is None
     assert alarm._fired_initial_event is True
+
+
+async def test_closed_event_then_reopen(hass):
+    item = {"title": "Test", "closed": True}
+    coordinator = _mock_coordinator(hass, {D_ALARM: {"items": {"a1": item}}})
+    alarm = DiveraAlarmEvent(coordinator, "a1")
+    with patch.object(DiveraAlarmEvent, "async_get_last_state", return_value=None):
+        await alarm.async_added_to_hass()
+    assert alarm.state_attributes["event_type"] == "closed"
+    item["closed"] = False
+    with patch.object(alarm, "async_write_ha_state"):
+        alarm._handle_coordinator_update()
+        assert alarm.state_attributes["event_type"] == "opened"
+        item["closed"] = True
+        alarm._handle_coordinator_update()
+        assert alarm.state_attributes["event_type"] == "closed"
+
+
+async def test_alarm_closed_while_offline(hass):
+    coordinator = _mock_coordinator(
+        hass, {D_ALARM: {"items": {"a1": {"closed": True}}}}
+    )
+    alarm = DiveraAlarmEvent(coordinator, "a1")
+    previous = MagicMock(attributes={"event_type": "opened"})
+    with patch.object(DiveraAlarmEvent, "async_get_last_state", return_value=previous):
+        await alarm.async_added_to_hass()
+    assert alarm.state_attributes["event_type"] == "closed"
+
+
+async def test_restore_unavailable_alarm_uses_extra_data(hass):
+    """The previous event type survives an unavailable HA state separately."""
+    from homeassistant.components.event import EventExtraStoredData
+    from homeassistant.core import State
+
+    for prior, closed, expected in [
+        ("opened", True, "closed"),
+        ("closed", False, "opened"),
+    ]:
+        coordinator = _mock_coordinator(
+            hass, {D_ALARM: {"items": {"a1": {"closed": closed}}}}
+        )
+        alarm = DiveraAlarmEvent(coordinator, "a1")
+        with (
+            patch.object(
+                DiveraAlarmEvent,
+                "async_get_last_state",
+                return_value=State(alarm.entity_id, "unavailable"),
+            ),
+            patch.object(
+                DiveraAlarmEvent,
+                "async_get_last_event_data",
+                return_value=EventExtraStoredData(prior, None),
+            ),
+        ):
+            await alarm.async_added_to_hass()
+        assert alarm.state_attributes["event_type"] == expected

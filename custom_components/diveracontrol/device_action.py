@@ -207,6 +207,8 @@ async def async_get_actions(
     except HomeAssistantError:
         return []
 
+    if api.read_only is True:
+        return []
     permissions = api.permissions
 
     action_types: list[str] = ["request_refresh"]
@@ -644,7 +646,7 @@ async def async_get_action_capabilities(
                         else vol.Coerce(int)
                     ),
                     vol.Optional("use_last_alarm"): BooleanSelector(),
-                    vol.Optional("text"): str,
+                    vol.Required("text"): str,
                 }
             )
         }

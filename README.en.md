@@ -127,6 +127,8 @@ The following Divera endpoints are **not planned**:
 
 ## 📂 Installation
 
+HACS requires Home Assistant Core 2026.9.4 or newer for this build. This is the oldest version tested here. Preventing duplicate writes requires client middleware from aiohttp 3.12 or later.
+
 ### 🏆 **HACS (Recommended)**
 
 1. [Install HACS](https://www.hacs.xyz/docs/use/)
@@ -147,6 +149,18 @@ The following Divera endpoints are **not planned**:
 
 ---
 
+### Home mode for a read-only display
+
+Select **Home mode** during setup or in unit settings. It applies to all users in that unit. Each account exposes only an open alarm count. Missing or invalid alarm data means unknown or unavailable. Use only a known numeric state in automations. This display cannot replace emergency alerting.
+
+The integration still receives the full `pull/all` response. In home mode the coordinator keeps only the count. It skips vehicle queries, personal devices, alarm events, trackers, calendars and writes. Home Assistant still stores account details and keys. Use an approved least-privilege account and protect backups. The unit name and user mapping remain visible in configuration.
+
+If the unit ID is missing after an offline migration from version 1, the integration checks the stored user relation when connectivity returns. It only accepts a unique match.
+
+Account numbers follow the configured order even during outages. Deleting a leftover device in home mode keeps the account. If two units share a user relation ID (UCR), the integration blocks the ambiguous mapping. Check the configured units and servers in that case.
+
+Full mode remains the default. It can expose incident details in states, attributes, events, automation traces and the restored last alarm. Switching modes does not erase existing registry entries, history or backups. Choose home mode during initial setup and review existing automations when switching modes.
+
 ### 🔑 Authentication
 
 For setup, **username & password** or an **API key** is required.
@@ -163,7 +177,7 @@ For setup, **username & password** or an **API key** is required.
 > **Note:**
 > - For **full permission control**, **personal or monitor users** should be used.
 > - System/Vehicle users work **technically**, but are subject to **Divera-internal restrictions** (e.g., returning TETRAcontrol data).
-> - If login with username/password fails, the **API key will be requested automatically**.
+> - Choose the API key directly in the first step. A rejected password login also opens the key form.
 
 #### 🔑 API Key
 
@@ -189,7 +203,7 @@ Intervals are configured **per unit**:
 > **Note:**
 > - The integration **regularly polls** data from Divera.
 > - **Minimum value: 5s** (shorter intervals are not possible to limit server load).
-> - For **real-time updates** → Use [Webhooks](#-webhooks-for-real-time-updates).
+> - Only open alarms activate the shorter interval. During an outage, previously displayed data may be stale.
 
 ---
 
@@ -211,23 +225,11 @@ On upgrade, existing users are automatically given disabled default filters. Exi
 
 ### 🌐 Base URL
 
-The base address of the Divera instance can be **individually adjusted**.
-**Default:** `https://app.divera247.com` (for Divera-hosted instances).
-
----
+The default is `https://app.divera247.com/`. Use only trusted HTTPS endpoints without embedded credentials, query or fragment. Redirects are blocked. The key travels as a URL parameter. Avoid proxy URL logs. To change servers or replace an HTTP address, set up the unit again with the final HTTPS endpoint and fresh credentials.
 
 ### 🔁 Re-Configuration
 
-Each unit can be reconfigured via the **gear icon button**.
-A distinction is made between:
-
-#### **🏢 Unit Settings** (apply to all users of the unit)
-- Polling intervals (outside/during operations)
-- Base URL
-
-#### **👤 User Settings** (user-specific)
-- **API Key** (for system/monitor/vehicle users)
-- **Username/Password** (for personal users)
+Use the unit settings to adjust both intervals and home mode. A replacement API key must match the original unit and user relation. When a key is rejected (HTTP 401), Home Assistant offers reauthentication. Healthy accounts in the unit continue working. Home Assistant retries temporary outages.
 
 ---
 ---
@@ -245,7 +247,7 @@ The integration offers several actions per device/user, that can be used in **au
 | **Create alarm** | `title`, `message`, `priority` | Creates a new alarm | Admin/Unit Owner |
 | **Modify alarm** | `alarm_id`, `title`, `message` | Edits an existing alarm | Admin |
 | **Open/Close alarm** | `alarm_id`, `status` | Changes alarm status | Admin |
-| **Confirm alarm** | `alarm_id`, `text` | Sends a response to an alarm | All Users |
+| **Confirm alarm** | `alarm_id`, `id`, `note` | Send a response | Alarm permission |
 | **Set user status** | `status_id` | Changes the user's status | Personal User |
 | **Send message** | `channel_id`, `message` | Sends a message | Depends on channel |
 | **Create notice** | `title`, `message`, `recipients` | Creates a notice | Admin |
@@ -275,14 +277,14 @@ The integration provides triggers for each device/user. They can be used in **Au
 | **Alarm closed**          | an open alarm was closed         |
 | **All alarms closed**     | the last open alarm was closed or archived |
 
-Each trigger provides the **alarm data** (e.g. title, priority, address) as trigger variables in the automation.
-
----
+Individual alarm events include alarm details in full mode. The all-closed event carries no individual alarm details. The first complete snapshot after loading establishes a baseline. Existing alarms, including alarms received during downtime, appear in the count without firing a new alarm-opened device trigger.
 
 #### ⚠️ Important Notes on Actions
-- **Local Update:** Changes to existing data (e.g., vehicle position) are applied **immediately locally** in Home Assistant. No waiting for Divera sync!
-- **New Data Records:** Are **first created in Divera** and then synchronized with Home Assistant.
-- **Permissions:** Actions are **technically available to all users**, but **checked before execution** and aborted if permissions are missing.
+
+- Choose alarm and vehicle entities belonging to the selected device or provide the DIVERA ID directly. Renaming an entity keeps the target unchanged. For multiple vehicles the integration removes duplicate IDs and checks all permissions up front. Individual requests may still fail. Check which changes DIVERA confirmed before retrying.
+- With multiple alarms, the last alarm option uses the highest unique numeric alarm number in the current response. If numbers can reset, use an explicit alarm ID. A cached alarm alone cannot be targeted automatically. The user status shows the value read back from DIVERA.
+- Direct writes and select changes require a Home Assistant administrator. Automations without user context can still write. Review who may trigger them. All writes require DIVERA permissions, full mode and a successful latest refresh. Failed polls block writes until recovery.
+- An uncertain write outcome triggers a refresh. The integration never automatically repeats the write. Check DIVERA before trying again.
 - **Entities:** Input entities (e.g. user status, vehicle FMS status) are **only created for users with the corresponding write permissions**; otherwise **read-only sensors** are created. Changes to Divera permissions are applied **dynamically**.
 
 ---
@@ -304,49 +306,13 @@ The integration **dynamically creates entities** per unit:
 
 ## ⁉️ Troubleshooting
 
-| **Method** | **Description** | **Caution** |
-|------------|----------------|-------------|
-| **Debug Log** | Enables extended logs in Home Assistant | Log level set to *Debug* |
-| **Diagnostic Data** | Downloadable in the unit's context menu | Contains **all local data** (including personal data!) |
+The integration diagnostics contain only the version, home mode, intervals and counters for accounts and updates. Review any information added by Home Assistant as well. Keep raw logs, diagnostics and screenshots containing real incident data private. Use fictional examples.
 
-> **⚠️ Important:**
-> - In diagnostic data, **only `accesskey` is masked**.
-> - **All other data** (user data, alarm contents including patient information, real names of emergency personnel, etc.) are **unencrypted**.
-> - **Never share unfiltered!**
+### Additional refreshes
 
----
----
+In full mode a Home Assistant webhook automation can trigger the request refresh action. Regular polling continues. Normal setup requires no inbound webhook.
 
-## 💡 Practical Tips
-
----
-
-### 🔄 Webhooks for Real-Time Updates
-
-**Problem:** By default, DiveraControl **polls data at intervals** – not elegant, but approved by Divera.
-**Solution:** Use webhooks for **instant updates**.
-
-#### ✅ Prerequisites
-- **Administrative rights** for the Divera unit
-
-#### 🔧 Setup
-1. Set up a **webhook as a trigger** for an automation in Home Assistant.
-2. Select the action: **"DiveraControl: Request data update"**.
-3. Register the webhook URL in Divera.
-
-> **Advantage:** No more regular polling required – updates occur **on-demand**.
-
-> **Note:** This is **not a dedicated webhook feature of the integration**, but the generic Home Assistant webhook trigger combined with the *"Request data update"* action.
-
-### 🔁 Alarm Status as Trigger for Automations
-
-**Problem:** Alarms are dynamic events, so automations cannot react to specific alarms (entities).
-**Solution:** Use alarm events as triggers for automations. DiveraControl fires various events depending on the alarm's status, details [see here](https://github.com/moehrem/DiveraControl/tree/vibe/alarm-feed-event#%EF%B8%8F-trigger).
-
-#### 🔧 Setup
-1. Set up a **device as trigger** for an automation in Home Assistant. **Important:** The device must be selected "by type", otherwise the triggers are not displayed!
-2. Select the **trigger**.
-
+Additional vehicle attributes may be missing in large fleets. Queries share a two-second budget with at most four concurrent requests per account. Stale values are discarded.
 
 ---
 

@@ -3,7 +3,6 @@
 from typing import Any
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
@@ -16,16 +15,8 @@ from .const import (
     I_VEHICLE,
 )
 from .coordinator import DiveraCoordinator
-from .divera_permissions import DiveraPermissions
+from .divera_permissions import coordinator_permissions
 from .entity import BaseDiveraEntity
-
-
-def _coordinator_permissions(coordinator: Any) -> DiveraPermissions:
-    """Return the coordinator's permission handler, tolerating mocks."""
-    permissions = getattr(getattr(coordinator, "api", None), "permissions", None)
-    if isinstance(permissions, DiveraPermissions):
-        return permissions
-    return DiveraPermissions()
 
 
 class DiveraUserStatusSelect(BaseDiveraEntity, SelectEntity):
@@ -35,7 +26,6 @@ class DiveraUserStatusSelect(BaseDiveraEntity, SelectEntity):
         """Initialize user status select entity."""
         super().__init__(coordinator)
 
-        self._selected_status_id: str | None = None
         self.entity_id = f"select.{self.ucr_id}_user_status"
         self._attr_unique_id = f"{self.ucr_id}_user_status"
         self._attr_has_entity_name = True
@@ -48,15 +38,21 @@ class DiveraUserStatusSelect(BaseDiveraEntity, SelectEntity):
 
     def _status_label(self, status_id: str) -> str:
         """Return the user-facing label for a status option."""
-        status = self._get_status_items().get(status_id, {})
-        return str(status.get("name", status_id))
+        statuses = self._get_status_items()
+        name = str(statuses.get(status_id, {}).get("name", status_id))
+        if any(
+            uid != status_id and str(item.get("name", uid)) == name
+            for uid, item in statuses.items()
+        ):
+            return f"{name} ({status_id})"
+        return name
 
     def _option_to_status_id(self, option: str) -> str | None:
         """Map displayed select option back to status id."""
-        for status_id, status in self._get_status_items().items():
-            if option == str(status.get("name", status_id)):
-                return status_id
-        return None
+        matches = [
+            uid for uid in self._get_status_items() if option == self._status_label(uid)
+        ]
+        return matches[0] if len(matches) == 1 else None
 
     def _current_status_id_from_user(self) -> str | None:
         """Get current status ID from user data using known field variants."""
@@ -76,32 +72,27 @@ class DiveraUserStatusSelect(BaseDiveraEntity, SelectEntity):
 
     def _writable_status_ids(self) -> list[str]:
         """Return the status ids the user may select."""
-        permissions = _coordinator_permissions(self.coordinator)
+        permissions = coordinator_permissions(self.coordinator)
         return [
             status_id
             for status_id in self._get_status_items()
             if permissions.can_write_user_status(status_id)
         ]
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Drop the optimistic selection once Divera delivers fresh data."""
-        self._selected_status_id = None
-        super()._handle_coordinator_update()
-
     @property
     def options(self) -> list[str]:
         """Return available select options."""
-        return [
-            self._status_label(status_id) for status_id in self._writable_status_ids()
-        ]
+        options = [self._status_label(uid) for uid in self._writable_status_ids()]
+        # HA only displays current_option when it is present in options.
+        # async_select_option independently verifies write access.
+        current = self.current_option
+        if current is not None and current not in options:
+            options.append(current)
+        return options
 
     @property
     def current_option(self) -> str | None:
         """Return currently selected option."""
-        if self._selected_status_id is not None:
-            return self._status_label(self._selected_status_id)
-
         current_id = self._current_status_id_from_user()
         if current_id is None:
             return None
@@ -127,10 +118,8 @@ class DiveraUserStatusSelect(BaseDiveraEntity, SelectEntity):
             "post_user_status",
             {"device_id": device_id, "id": int(status_id)},
             blocking=True,
+            context=self._context,
         )
-
-        self._selected_status_id = status_id
-        self.async_write_ha_state()
 
 
 class DiveraVehicleStatusSelect(BaseDiveraEntity, SelectEntity):
@@ -176,10 +165,12 @@ class DiveraVehicleStatusSelect(BaseDiveraEntity, SelectEntity):
 
     def _option_to_status_id(self, option: str) -> str | None:
         """Map a displayed option back to the FMS status id."""
-        for status_id in self._get_fms_status_items():
-            if option == self._status_option(status_id):
-                return status_id
-        return None
+        matches = [
+            uid
+            for uid in self._get_fms_status_items()
+            if option == self._status_option(uid)
+        ]
+        return matches[0] if len(matches) == 1 else None
 
     def _get_device_id(self) -> str | None:
         """Resolve the Home Assistant device_id for this entity."""
@@ -247,5 +238,6 @@ class DiveraVehicleStatusSelect(BaseDiveraEntity, SelectEntity):
                 "status": int(status_id_str),
             },
             blocking=True,
+            context=self._context,
         )
         self.async_write_ha_state()

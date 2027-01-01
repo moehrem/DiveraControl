@@ -1,5 +1,6 @@
 """Tests for DiveraControl divera_data.py."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -349,10 +350,8 @@ class TestUpdateData:
             },
         }
 
-        result = await update_data(mock_api, raw_ucr_data, cluster_data)
-
-        # Should handle the error gracefully
-        assert D_ALARM in result
+        with pytest.raises(ValueError):
+            await update_data(mock_api, raw_ucr_data, cluster_data)
 
     async def test_update_data_alarm_no_items(self, mock_api: MagicMock) -> None:
         """Test alarm processing when no alarm items exist."""
@@ -363,10 +362,8 @@ class TestUpdateData:
             D_DATA: {D_ALARM: {}},  # No items key
         }
 
-        result = await update_data(mock_api, raw_ucr_data, cluster_data)
-
-        # Should set open_alarms to 0
-        assert result[D_ALARM].get(D_OPEN_ALARMS) == 0
+        with pytest.raises(ValueError):
+            await update_data(mock_api, raw_ucr_data, cluster_data)
 
     async def test_update_data_alarm_empty_items(self, mock_api: MagicMock) -> None:
         """Test alarm processing with empty alarm items."""
@@ -420,3 +417,71 @@ class TestUpdateData:
 
         # Other keys should be initialized as empty dicts
         assert result[D_STATUS] == {}
+
+
+async def test_vehicle_timeout_preserves_alarms_and_completed_properties():
+    """A slow optional request must not discard other vehicles or the alarm."""
+    cancelled = asyncio.Event()
+
+    async def get_vehicle(uid):
+        if uid == "slow":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        return {D_DATA: {"property": uid}}
+
+    api = MagicMock()
+    api.get_vehicle_property.side_effect = get_vehicle
+    raw = {
+        "success": True,
+        D_DATA: {
+            D_CLUSTER: {D_VEHICLE: {"slow": {"name": "slow"}, "fast": {}}},
+            D_ALARM: {"items": {"1": {"closed": False}}},
+        },
+    }
+    with patch("custom_components.diveracontrol.divera_data._VEHICLE_TIMEOUT", 0.1):
+        snapshot = await update_data(api, raw, {})
+    assert cancelled.is_set()
+    assert snapshot[D_CLUSTER][D_VEHICLE] == {
+        "slow": {"name": "slow"},
+        "fast": {"property": "fast"},
+    }
+    assert snapshot[D_ALARM][D_OPEN_ALARMS] == 1
+    assert raw[D_DATA][D_CLUSTER][D_VEHICLE]["fast"] == {}
+
+
+@pytest.mark.parametrize(
+    "numbers,expected",
+    [
+        (["9", "10"], "10"),
+        ([10, "9"], 10),
+        ([10, None], None),
+        ([1, "1"], None),
+        (["bad", 1], None),
+    ],
+)
+async def test_last_alarm_requires_unambiguous_numeric_order(numbers, expected):
+    items = {
+        str(i): {"closed": False, "number": number, "id": i + 1}
+        for i, number in enumerate(numbers)
+    }
+    result = await update_data(
+        MagicMock(), {"success": True, "data": {"alarm": {"items": items}}}, None
+    )
+    assert result["alarm"]["open_alarms"] == 2
+    if expected is None:
+        assert "last_alarm" not in result["alarm"]
+    else:
+        assert result["alarm"]["last_alarm"]["number"] == expected
+
+
+@pytest.mark.parametrize("alarm", [None, []])
+async def test_missing_alarm_permission_does_not_signal_all_clear(alarm):
+    result = await update_data(
+        MagicMock(),
+        {"success": True, "data": {"alarm": alarm, "cluster": {"shortname": "X"}}},
+        {"alarm": {"open_alarms": 1, "last_alarm": {"id": 1}}},
+    )
+    assert result["alarm"] == {}
+    assert result["cluster"]["shortname"] == "X"

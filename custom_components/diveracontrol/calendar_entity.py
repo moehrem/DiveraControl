@@ -73,7 +73,7 @@ class DiveraCalendar(BaseDiveraEntity, CalendarEntity):
         end = parse_datetime(first_event["end"]["dateTime"])
 
         if not start or not end:
-            _LOGGER.warning("Invalid datetime in event: %s", first_event)
+            _LOGGER.warning("Invalid datetime in calendar event")
             return None
 
         return CalendarEvent(
@@ -106,7 +106,7 @@ class DiveraCalendar(BaseDiveraEntity, CalendarEntity):
             relation.get(D_CALENDAR_FILTER) if isinstance(relation, Mapping) else None
         )
 
-        for event_id, event_data in event_items.items():
+        for event_data in event_items.values():
             if not should_include_event(event_data, filters):
                 continue
 
@@ -114,7 +114,7 @@ class DiveraCalendar(BaseDiveraEntity, CalendarEntity):
             end_ts = event_data.get("end", 0)
 
             if start_ts == 0 or end_ts == 0:
-                _LOGGER.debug("Skipping event %s with invalid timestamps", event_id)
+                _LOGGER.debug("Skipping event with invalid timestamps")
                 continue
 
             start = utc_from_timestamp(start_ts)
@@ -131,12 +131,6 @@ class DiveraCalendar(BaseDiveraEntity, CalendarEntity):
                 }
             )
 
-        _LOGGER.debug(
-            "Updated calendar %s with %d events",
-            self.ucr_id,
-            len(self._event_list),
-        )
-
     async def async_get_events(
         self,
         hass: HomeAssistant,
@@ -144,12 +138,6 @@ class DiveraCalendar(BaseDiveraEntity, CalendarEntity):
         end_date: datetime,
     ) -> list[CalendarEvent]:
         """Return calendar events within a datetime range."""
-        _LOGGER.debug(
-            "Fetching events from %s to %s for %s",
-            start_date,
-            end_date,
-            self.ucr_id,
-        )
 
         events: list[CalendarEvent] = []
         for event in self._event_list:

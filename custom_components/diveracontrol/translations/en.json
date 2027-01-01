@@ -2,28 +2,33 @@
   "title": "DiveraControl",
   "config": {
     "step": {
-      "user": {},
+      "user": {
+        "menu_options": {
+          "login": "User login",
+          "accesskey": "Enter API key"
+        }
+      },
       "login": {
         "title": "User login",
-        "description": "Please enter a username and password. The login credentials are only used for the initial data query and are not stored.\nAlso set the interval for data queries outside and during active alarms.",
+        "description": "The password is used only for sign-in. Home Assistant stores the resulting key. Use a trusted HTTPS address.",
         "data": {
           "username": "Username",
           "password": "Password",
           "update_interval_data": "Query interval outside of alarms (seconds)",
           "update_interval_alarm": "Query interval during open alarms (seconds)",
           "base_api_url": "Base API URL",
-          "use_webhooks": "Enable webhooks"
+          "home_mode": "Home mode for the entire unit (alarm count only, read-only)"
         }
       },
       "accesskey": {
         "title": "Enter API key",
-        "description": "If the login fails or a system user should be logged in, the user's API key can be entered here as an alternative.",
+        "description": "Use a key with minimal permissions and a trusted HTTPS address.",
         "data": {
           "accesskey": "API key",
           "update_interval_data": "Query interval outside of alarms (seconds)",
           "update_interval_alarm": "Query interval during open alarms (seconds)",
           "base_api_url": "Base API URL",
-          "use_webhooks": "Enable webhooks"
+          "home_mode": "Home mode for the entire unit (alarm count only, read-only)"
         }
       },
       "multi_cluster": {
@@ -33,15 +38,10 @@
           "clusters": "Units"
         }
       },
-      "reconfigure": {
-        "title": "Change configuration for DiveraControl",
-        "description": "By changing the API key, a different user can be assigned to the unit. Additionally, both intervals can be reconfigured.",
+      "reauth_confirm": {
+        "title": "Renew the API key for {username}",
         "data": {
-          "accesskey": "API key",
-          "update_interval_data": "Query interval outside of alarms (seconds)",
-          "update_interval_alarm": "Query interval during open alarms (seconds)",
-          "base_api_url": "Base API URL",
-          "use_webhooks": "Enable webhooks"
+          "accesskey": "API key"
         }
       }
     },
@@ -49,8 +49,19 @@
       "invalid_credentials": "Invalid username or password.",
       "cannot_connect": "Unable to connect to Divera. Correct base URL? Is Divera reachable in the browser?",
       "no_external_url": "No external URL configured.",
-      "no_data": "No data received, please check the logs for details.",
-      "unknown": "Unknown error"
+      "no_data": "Could not verify access. Check the API address and service.",
+      "unknown": "Unknown error",
+      "invalid_url": "Use an HTTPS address without credentials, query or fragment.",
+      "invalid_accesskey": "Invalid API key.",
+      "wrong_account": "The key does not match this unit and user.",
+      "no_clusters_found": "No accessible units found.",
+      "invalid_cluster_structure": "The unit or user information is incomplete.",
+      "missing_cluster_fields": "The unit or user information is incomplete.",
+      "invalid_relation_structure": "The unit or user information is incomplete.",
+      "missing_relation_fields": "The unit or user information is incomplete.",
+      "invalid_accesskey_type": "The unit or user information is incomplete.",
+      "invalid_username_type": "The unit or user information is incomplete.",
+      "empty_relations": "The unit or user information is incomplete."
     },
     "abort": {
       "new_data_only": "Configuration completed.\n\nThe following units were created: {new_data}",
@@ -59,10 +70,13 @@
       "no_new_hubs_found": "No new units were found.",
       "missing_entry_id": "Hub ID could not be determined.",
       "hub_not_found": "Hub was not found.",
-      "reconfigure_failed": "Reconfiguration failed. Check logs for details.",
       "reconfigure_successful": "Reconfiguration successful.",
       "unknown_step": "Unknown configuration step, setup aborted.",
-      "merge_successful": "Reauthentication successful."
+      "merge_successful": "User added to unit.",
+      "reauth_successful": "API key renewed.",
+      "already_configured": "Already configured.",
+      "settings_mismatch": "The API address and home mode must match the existing unit.",
+      "account_conflict": "This user relation ID already belongs to another unit. The devices cannot be distinguished safely."
     }
   },
   "options": {
@@ -86,7 +100,7 @@
         "data": {
           "update_interval_data": "Query interval outside of alarms (seconds)",
           "update_interval_alarm": "Query interval during open alarms (seconds)",
-          "base_api_url": "Base API URL"
+          "home_mode": "Home mode for the entire unit (alarm count only, read-only)"
         }
       },
       "user_select": {
@@ -126,7 +140,12 @@
       }
     },
     "error": {
-      "invalid_calendar_filter": "Invalid calendar filters. Please check your selection."
+      "invalid_calendar_filter": "Invalid calendar filters. Please check your selection.",
+      "invalid_url": "Use an HTTPS address without credentials, query or fragment.",
+      "invalid_accesskey": "Invalid API key.",
+      "wrong_account": "The key does not match this unit and user.",
+      "cannot_connect": "Unable to connect to Divera. Correct base URL? Is Divera reachable in the browser?",
+      "no_data": "Could not verify access. Check the API address and service."
     }
   },
   "issues": {
@@ -145,6 +164,10 @@
     "breaking_changes_v2_0_0": {
       "title": "Action required: **{cluster_name}**",
       "description": "You have upgraded DiveraControl for **{cluster_name}** to version 2.0.0.\n\n**Important:** This version includes breaking changes in all service calls and device actions.\n\n**Removed features and entities:**\n- The webhook mode (`use_webhooks`) has been removed. The integration now exclusively uses polling.\n- The `sensor.*_vehicle_*` entities have been merged into select entities (`select.*_vehicle_status_*`). The vehicle status is now shown as an option of the select and can be set directly. Old sensor entities are no longer created and can be deleted; vehicle data is still available as attributes of the select entities.\n\n**What you need to do:**\n1. Review all automations that use DiveraControl services\n2. Check all device actions in your automations\n3. Update the parameter names according to the new schema\n4. If you used webhooks or `sensor.*_vehicle_*` entities, adjust the affected automations accordingly\n5. Test all automations and other service calls to ensure functionality\n\n**Note:** This notification will remain until you dismiss it after reviewing your automations."
+    },
+    "invalid_endpoint": {
+      "title": "HTTPS required for {name}",
+      "description": "The saved API address is invalid. No credentials were sent. Remove the entry and set up the unit using its final trusted HTTPS endpoint and fresh credentials."
     }
   },
   "entity": {
@@ -157,6 +180,9 @@
       },
       "user_status": {
         "name": "User status"
+      },
+      "home_open_alarms": {
+        "name": "Open alarms · Account {index}"
       }
     },
     "calendar": {
@@ -313,10 +339,10 @@
   },
   "exceptions": {
     "api_connect_failed": {
-      "message": "Failed to connect to Divera API ({method} {url}): {details}"
+      "message": "Cannot connect to DIVERA ({method}, {details})."
     },
     "api_timeout": {
-      "message": "Timeout connecting to Divera API ({method} {url}) after {attempts} attempts. Check your network connection or increase the timeout."
+      "message": "DIVERA timed out ({method}, {attempts} attempts)."
     },
     "api_invalid_credentials": {
       "message": "Invalid credentials (HTTP {status})"
@@ -325,7 +351,7 @@
       "message": "Divera API unavailable (HTTP {status})"
     },
     "api_http_error": {
-      "message": "Divera API error (HTTP {status}): {message}"
+      "message": "DIVERA returned HTTP {status}."
     },
     "no_device_id": {
       "message": "No device ID provided, please select a device"
@@ -336,32 +362,17 @@
     "no_divera_unit": {
       "message": "No Divera unit found"
     },
-    "api_post_vehicle_status_failed": {
-      "message": "Changing vehicle status and data for {vehicle} failed: {err}"
-    },
     "no_alarm_title": {
       "message": "No alarm title provided"
     },
     "no_notification_type": {
       "message": "No notification type provided"
     },
-    "api_post_alarm_failed": {
-      "message": "Creating alarm {title} failed"
-    },
     "no_alarm_id": {
       "message": "No alarm ID provided"
     },
     "no_status_id": {
       "message": "No status ID provided"
-    },
-    "api_put_alarm_failed": {
-      "message": "Updating alarm {alarm_id} failed. Error: {err}"
-    },
-    "api_post_close_alarm_failed": {
-      "message": "Opening/closing alarm {alarm_id} failed"
-    },
-    "api_post_confirm_alarm_failed": {
-      "message": "Confirming alarm {alarm_id} failed. Error: {err}"
     },
     "both_message_channel_and_alarm_id": {
       "message": "Either message channel ID or alarm ID must be provided, not both"
@@ -372,12 +383,6 @@
     "no_message_channel": {
       "message": "No message channel found for alarm ID {alarm_id}. Check if a message channel exists for this alarm"
     },
-    "api_post_message_failed": {
-      "message": "Sending message to channel {message_channel_id} failed"
-    },
-    "api_post_using_vehicle_property_failed": {
-      "message": "Sending vehicle data for vehicle ID {vehicle} failed"
-    },
     "no_mode_provided": {
       "message": "No mode selected. Valid values are {valid_modes}"
     },
@@ -387,14 +392,8 @@
     "invalid_mode": {
       "message": "Invalid mode {mode} for setting vehicle crew, must be add, remove or reset"
     },
-    "api_post_using_vehicle_crew_failed": {
-      "message": "Error sending vehicle crew for vehicle ID {vehicle}, check logs for details"
-    },
     "no_news_title": {
       "message": "No title provided for the announcement"
-    },
-    "api_post_news_failed": {
-      "message": "Error sending announcement, check logs for details"
     },
     "no_groups_selected": {
       "message": "Recipient selection groups, but no groups selected. Please select at least one group"
@@ -433,10 +432,10 @@
       "message": "Invalid type for {field}, must be {expected_type}, not {type}"
     },
     "invalid_vehicle_id_format": {
-      "message": "Invalid format for vehicle ID {vehicle}, must be an integer or comma-separated list of integers"
+      "message": "Choose a vehicle entity belonging to the selected device or provide a numeric vehicle ID."
     },
     "invalid_alarm_id_format": {
-      "message": "Invalid format for alarm ID {alarm_id}, must be an integer or comma-separated list of integers"
+      "message": "Choose an alarm entity belonging to the selected device or provide a numeric alarm ID."
     },
     "no_vehicles_selected": {
       "message": "Recipient selection vehicles, but no vehicles selected. Please select at least one vehicle"
@@ -459,23 +458,44 @@
     "invalid_number_of_vehicles": {
       "message": "Invalid number of vehicles provided. Exactly one vehicle must be specified, {num_vehicles} were provided"
     },
-    "api_request_refresh_failed": {
-      "message": "Refreshing Divera data failed: {err}"
-    },
     "no_last_alarm": {
       "message": "No alarm available. The 'Use last alarm' option cannot be resolved."
+    },
+    "api_invalid_url": {
+      "message": "Use an HTTPS address without credentials, query or fragment."
+    },
+    "api_write_unknown": {
+      "message": "Outcome unknown. Check DIVERA before trying again."
+    },
+    "api_read_only": {
+      "message": "Writes are disabled in home mode."
+    },
+    "api_invalid_response": {
+      "message": "Invalid DIVERA response."
+    },
+    "stale_permissions": {
+      "message": "Wait for a successful refresh before making changes."
+    },
+    "no_message_text": {
+      "message": "Enter the message text."
+    },
+    "vehicle_write_denied": {
+      "message": "Permission missing for at least one vehicle. No changes were sent."
+    },
+    "vehicle_partial_write": {
+      "message": "Confirmed vehicles include {completed}. Vehicle {failed} was not confirmed. Remaining requests were not sent ({pending}). Check the status before retrying."
+    },
+    "account_conflict": {
+      "message": "This user relation ID already belongs to another unit. The devices cannot be distinguished safely."
+    },
+    "invalid_boolean": {
+      "message": "Specify a boolean for {field}."
     }
   },
   "services": {
     "request_refresh": {
       "name": "Request data refresh",
-      "description": "Triggers an immediate refresh of all Divera data for the selected user device.",
-      "fields": {
-        "device": {
-          "name": "Device",
-          "description": "(Required) Device ID of the DiveraControl device to refresh."
-        }
-      }
+      "description": "Triggers an immediate refresh of all Divera data for the selected user device."
     },
     "post_vehicle_status": {
       "name": "Change vehicle status and data",
@@ -873,31 +893,7 @@
         },
         "text": {
           "name": "Message",
-          "description": "(Optional) Text content of the message"
-        },
-        "scene_object": {
-          "name": "Object information",
-          "description": "(Optional) Object information"
-        },
-        "caller": {
-          "name": "Caller",
-          "description": "(Optional) Caller information"
-        },
-        "patient": {
-          "name": "Patient",
-          "description": "(Optional) Patient information"
-        },
-        "units": {
-          "name": "Alerted units",
-          "description": "(Optional) List of alerted units"
-        },
-        "remarks": {
-          "name": "Remarks",
-          "description": "(Optional) Remarks"
-        },
-        "message_channel": {
-          "name": "Create message channel",
-          "description": "(Optional) Create message channel if none exists for the alarm"
+          "description": "Required message text."
         },
         "use_last_alarm": {
           "name": "Use last alarm",
@@ -1044,8 +1040,8 @@
       "description": "Sets the user status for a specific user.",
       "fields": {
         "id": {
-          "name": "User ID",
-          "description": "(Required) ID of the user whose status is being changed"
+          "name": "Status ID",
+          "description": "ID of the status to set for the selected user."
         },
         "vehicle": {
           "name": "Vehicle",

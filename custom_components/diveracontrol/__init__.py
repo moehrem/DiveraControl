@@ -6,7 +6,11 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers import (
     device_registry as dr,
 )
@@ -26,6 +30,7 @@ from .const import (
     D_CLUSTER_ID,
     D_CLUSTER_NAME,
     D_COORDINATOR,
+    D_HOME_MODE,
     D_INTEGRATION_VERSION,
     D_RELATIONS_KEY,
     D_UCR_ID,
@@ -39,18 +44,13 @@ from .const import (
     VERSION,
 )
 from .coordinator import DiveraCoordinator
-from .divera_api import DiveraAPIClient
-
-# IMPORTANT: import log_handler BEFORE any other module that uses logging
-# to ensure the handler is registered in time
-from .log_handler import (
-    async_remove_diveracontrol_log_handler,
-    async_setup_diveracontrol_log_handler,
-)
+from .credentials import PENDING_CLUSTER, needs_cluster_lookup
+from .divera_api import DiveraAPIClient, is_valid_base_url
 from .service import async_register_services
 from .utils import (
     get_cluster_coordinators_ucrs_from_config_hass,
     get_device_config_entry_ids,
+    has_account_conflict,
 )
 
 PLATFORMS: list[Platform] = [
@@ -65,326 +65,183 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup(hass: HomeAssistant, config: ConfigEntry) -> bool:
     """Set up DiveraControl at Home Assistant start to register services."""
-    async_setup_diveracontrol_log_handler(hass)
     async_register_services(hass, DOMAIN)
     return True
 
 
-async def async_setup_entry(
-    hass: HomeAssistant,
-    config_entry: ConfigEntry,
-) -> bool:
-    """Set up DiveraControl from a config entry.
+_FIRST_REFRESH_TIMEOUT = 10.0
 
-    Args:
-        hass: Home Assistance instance.
-        config_entry: DiveraControl config entry.
 
-    Returns:
-        bool: True if setup succesfully, otherwise False.
+async def _first_refresh(coordinator: DiveraCoordinator) -> None:
+    """Let HA initialize the client and perform one bounded initial refresh."""
+    async with asyncio.timeout(_FIRST_REFRESH_TIMEOUT):
+        await coordinator.async_config_entry_first_refresh()
 
-    """
 
-    cluster_id, _, ucrs = get_cluster_coordinators_ucrs_from_config_hass(
+def _valid_endpoint(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Give legacy entries a repair path without sending their stored keys."""
+    if is_valid_base_url(entry.data.get(D_BASE_API_URL, BASE_API_URL)):
+        return True
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"invalid_endpoint_{entry.entry_id}",
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="invalid_endpoint",
+        translation_placeholders={"name": entry.title},
+    )
+    return False
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clear the endpoint warning when the obsolete entry is removed."""
+    ir.async_delete_issue(hass, DOMAIN, f"invalid_endpoint_{entry.entry_id}")
+
+
+async def _resolve_migrated_cluster(
+    hass: HomeAssistant, entry: ConfigEntry, relations: dict, cluster_id: str
+) -> str:
+    """Replace the v1 offline fallback only after verifying the stored relation."""
+    if len(relations) != 1:
+        return cluster_id
+    uid, relation = next(iter(relations.items()))
+    if not needs_cluster_lookup(hass, entry, uid):
+        return cluster_id
+    if not isinstance(relation, dict) or not relation.get(D_ACCESSKEY):
+        raise ConfigEntryAuthFailed("Missing migrated Divera credentials")
+    client = DiveraAPIClient(hass, entry.data.get(D_BASE_API_URL, BASE_API_URL))
+    try:
+        async with asyncio.timeout(_FIRST_REFRESH_TIMEOUT):
+            errors, units = await client.request_access(
+                {D_ACCESSKEY: relation.get(D_ACCESSKEY)}
+            )
+    except TimeoutError:
+        raise ConfigEntryNotReady("Cannot refresh migrated Divera account") from None
+    if errors.get("base") == "cannot_connect":
+        raise ConfigEntryNotReady("Cannot refresh migrated Divera account")
+    if errors.get("base") == "invalid_accesskey":
+        raise ConfigEntryAuthFailed("Divera authentication failed")
+    matches = [unit for unit in units.values() if uid in unit[D_RELATIONS_KEY]]
+    if len(matches) != 1:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN, translation_key="api_invalid_response"
+        )
+    unit = matches[0]
+    resolved = str(unit[D_CLUSTER_ID])
+    owner = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, resolved)
+    if owner and owner.entry_id != entry.entry_id:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="account_conflict"
+        )
+    updated = {
+        **entry.data,
+        D_CLUSTER_ID: resolved,
+        D_CLUSTER_NAME: unit[D_CLUSTER_NAME],
+    }
+    if resolved == uid:
+        updated[PENDING_CLUSTER] = False
+    else:
+        updated.pop(PENDING_CLUSTER, None)
+    hass.config_entries.async_update_entry(entry, data=updated, unique_id=resolved)
+    return resolved
+
+
+async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+    """Start independent accounts without losing their identity on partial failure."""
+    if not _valid_endpoint(hass, config_entry):
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="api_invalid_url"
+        )
+    cluster_id, _, relations = get_cluster_coordinators_ucrs_from_config_hass(
         config_entry.data, hass
     )
-
-    cluster_name: str = config_entry.data.get(D_CLUSTER_NAME) or ""
-
-    _LOGGER.debug("Setting up cluster: %s (%s)", cluster_name, cluster_id)
-    async_setup_diveracontrol_log_handler(hass)
-
-    # Create coordinator instances per user relation.
-    # every ucr has its own access key
-    # update intervals and base-urls are shared on cluster level, so they are
-    # stored in the main config entry and not in the relation data
-    coordinators: dict[str, DiveraCoordinator] = {}
-
-    # First initialize all coordinators (setup API clients)
-    setup_tasks = []
-    ucr_info = []
-
-    for (
-        ucr_id,
-        user_relation_data,
-    ) in ucrs.items():
-        # validate user_relation_data type
-        if not isinstance(user_relation_data, dict):
-            _LOGGER.error(
-                "Invalid user relation data for ID %s: expected dict, got %s",
-                ucr_id,
-                type(user_relation_data).__name__,
-            )
-            continue
-
-        # extract user_name with default
-        user_name = user_relation_data.get(D_USERNAME, "unknown user")
-        if user_name == "unknown user":
-            _LOGGER.warning(
-                "No username provided for ucr_id %s in cluster %s, using default",
-                ucr_id,
-                cluster_name,
-            )
-
-        # create coordinator and store info for setup task
-        try:
-            coordinator = DiveraCoordinator(hass, config_entry, ucr_id)
-            ucr_info.append((ucr_id, user_name, coordinator))
-            coordinators[ucr_id] = coordinator  # Add coordinator immediately
-            setup_tasks.append(coordinator._async_setup())
-        except Exception:
-            _LOGGER.exception(
-                "Unexpected error creating coordinator for cluster %s,"
-                " user %s (ID: %s)",
-                cluster_name,
-                user_name,
-                ucr_id,
-            )
-
-    # Wait for all setup tasks to complete
-    if setup_tasks:
-        setup_results = await asyncio.gather(*setup_tasks, return_exceptions=True)
-
-        # Process setup results and remove failed coordinators
-        for (ucr_id, user_name, coordinator), result in zip(ucr_info, setup_results):
-            if isinstance(result, Exception):
-                # Handle setup errors
-                if isinstance(result, ConfigEntryNotReady):
-                    _LOGGER.error(
-                        "Config entry not ready for cluster %s, user %s: %s",
-                        cluster_name,
-                        user_name,
-                        result,
-                    )
-                elif isinstance(result, ConfigEntryAuthFailed):
-                    _LOGGER.error(
-                        "Authentication failed for cluster %s, user %s: %s",
-                        cluster_name,
-                        user_name,
-                        result,
-                    )
-                elif isinstance(result, (TimeoutError, ConnectionError)):
-                    _LOGGER.error(
-                        "Connection failed for cluster %s, user %s: %s",
-                        cluster_name,
-                        user_name,
-                        result,
-                    )
-                else:
-                    _LOGGER.exception(
-                        "Unexpected error during setup for cluster %s, user %s (ID: "
-                        "%s): %s",
-                        cluster_name,
-                        user_name,
-                        ucr_id,
-                        result,
-                    )
-                # Remove failed coordinator
-                coordinators.pop(ucr_id, None)
-            else:
-                _LOGGER.debug(
-                    "Successfully initialized coordinator for user %s (ID: %s)",
-                    user_name,
-                    ucr_id,
-                )
-
-    # Prepare refresh tasks only for successfully initialized coordinators
-    refresh_tasks = []
-    task_to_coordinator = {}  # Map tasks to their coordinators
-    coordinator_to_ucr = {coord: (uid, uname) for uid, uname, coord in ucr_info}
-
-    for coordinator in coordinators.values():
-        # Start refresh immediately as a background task
-        task = asyncio.create_task(coordinator.async_config_entry_first_refresh())
-        task_to_coordinator[task] = coordinator  # Map task to coordinator
-        refresh_tasks.append(task)
-
-    # Wait for all refresh tasks to complete with a timeout
-    if refresh_tasks:
-        try:
-            done, pending = await asyncio.wait(
-                refresh_tasks,
-                timeout=10.0,
-                return_when=asyncio.ALL_COMPLETED,
-            )
-
-            # Cancel pending tasks to avoid hanging
-            for task in pending:
-                task.cancel()
-
-            # Process results from completed tasks
-            for task in done:
-                try:
-                    result = await task  # type: ignore[func-returns-value]
-                    task_coordinator = task_to_coordinator.get(
-                        task
-                    )  # Get task_coordinator from task
-                    if task_coordinator is None:
-                        _LOGGER.warning(
-                            "Could not find task_coordinator for task %s", task
-                        )
-                        continue
-
-                    # Find the task_user_name and task_ucr_id for this task_coordinator
-                    task_ucr_id, task_user_name = coordinator_to_ucr.get(
-                        task_coordinator, (None, "unknown")
-                    )
-
-                    if task_ucr_id is None:
-                        _LOGGER.warning(
-                            "Could not find UCR ID for task_coordinator %s",
-                            task_coordinator,
-                        )
-                        continue
-
-                    if isinstance(result, Exception):
-                        # Handle errors from async_config_entry_first_refresh
-                        if isinstance(result, ConfigEntryNotReady):
-                            _LOGGER.error(
-                                "Config entry not ready for cluster %s, user %s: %s",
-                                cluster_name,
-                                task_user_name,
-                                result,
-                            )
-                            coordinators.pop(
-                                task_ucr_id, None
-                            )  # Remove failed task_coordinator
-                        elif isinstance(result, ConfigEntryAuthFailed):
-                            _LOGGER.error(
-                                "Authentication failed for cluster %s, user %s: %s",
-                                cluster_name,
-                                task_user_name,
-                                result,
-                            )
-                            coordinators.pop(
-                                task_ucr_id, None
-                            )  # Remove failed task_coordinator
-                        elif isinstance(result, (TimeoutError, ConnectionError)):
-                            _LOGGER.error(
-                                "Connection failed for cluster %s, user %s: %s",
-                                cluster_name,
-                                task_user_name,
-                                result,
-                            )
-                        else:
-                            _LOGGER.exception(
-                                "Unexpected error during refresh for cluster %s, user "
-                                "%s (ID: %s): %s",
-                                cluster_name,
-                                task_user_name,
-                                task_ucr_id,
-                                result,
-                            )
-                    else:
-                        _LOGGER.debug(
-                            "Successfully refreshed data for user %s (ID: %s)",
-                            task_user_name,
-                            task_ucr_id,
-                        )
-                except asyncio.CancelledError:
-                    pass  # Task was cancelled, ignore
-                except Exception:
-                    _LOGGER.exception("Unexpected error while processing refresh task")
-        except TimeoutError:
-            _LOGGER.warning("Timeout while waiting for refresh tasks to complete")
-            # Cancel all tasks on timeout
-            for task in refresh_tasks:
-                task.cancel()
-
-    # Execute all refresh tasks in parallel
-    # (only for successfully initialized coordinators)
-    if refresh_tasks:
-        results = await asyncio.gather(*refresh_tasks, return_exceptions=True)
-
-        # Process refresh results
-        for (ucr_id, user_name, coordinator), result in zip(ucr_info, results):
-            if ucr_id not in coordinators:
-                continue  # Skip if setup failed
-
-            if isinstance(result, Exception):
-                # Handle errors from async_config_entry_first_refresh
-                if isinstance(result, ConfigEntryNotReady):
-                    _LOGGER.error(
-                        "Config entry not ready for cluster %s, user %s: %s",
-                        cluster_name,
-                        user_name,
-                        result,
-                    )
-                    coordinators.pop(ucr_id, None)  # Remove failed coordinator
-                elif isinstance(result, ConfigEntryAuthFailed):
-                    _LOGGER.error(
-                        "Authentication failed for cluster %s, user %s: %s",
-                        cluster_name,
-                        user_name,
-                        result,
-                    )
-                    coordinators.pop(ucr_id, None)  # Remove failed coordinator
-                elif isinstance(result, (TimeoutError, ConnectionError)):
-                    _LOGGER.error(
-                        "Connection failed for cluster %s, user %s: %s",
-                        cluster_name,
-                        user_name,
-                        result,
-                    )
-                else:
-                    _LOGGER.exception(
-                        "Unexpected error during refresh for cluster %s, user %s (ID: "
-                        "%s): %s",
-                        cluster_name,
-                        user_name,
-                        ucr_id,
-                        result,
-                    )
-            else:
-                _LOGGER.debug(
-                    "Successfully refreshed data for user %s (ID: %s)",
-                    user_name,
-                    ucr_id,
-                )
-
-    if not coordinators:
-        raise ConfigEntryNotReady("Failed to set up any user for this cluster")
-
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][cluster_id] = {
-        D_COORDINATOR: coordinators,
-    }
-
-    for ucr_coordinator in coordinators.values():
-        alarm_event_manager = DiveraAlarmEventBusManager(hass, ucr_coordinator)
-        alarm_event_manager.start()
-        config_entry.async_on_unload(alarm_event_manager.stop)
-    await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
-
-    _LOGGER.debug(
-        "Setting up cluster %s (%s users) successfully",
-        cluster_name,
-        len(coordinators),
+    if not isinstance(relations, dict):
+        raise ConfigEntryNotReady("Missing Divera accounts")
+    if has_account_conflict(hass, relations, config_entry.entry_id):
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="account_conflict"
+        )
+    cluster_id = await _resolve_migrated_cluster(
+        hass, config_entry, relations, cluster_id
     )
+    candidates = {
+        uid: DiveraCoordinator(hass, config_entry, uid)
+        for uid, relation in relations.items()
+        if isinstance(relation, dict) and relation.get(D_ACCESSKEY)
+    }
+    # gather propagates cancellation of the parent to all pending refreshes.
+    results = await asyncio.gather(
+        *(_first_refresh(coord) for coord in candidates.values()),
+        return_exceptions=True,
+    )
+    coordinators: dict[str, DiveraCoordinator] = {}
+    ready = 0
+    for (uid, coord), result in zip(candidates.items(), results, strict=True):
+        if result is None and coord.data is not None:
+            coordinators[uid] = coord
+            ready += 1
+        elif isinstance(result, (ConfigEntryNotReady, TimeoutError)) and coord.api:
+            # Initialized clients can recover on their normal HA polling schedule.
+            # An empty snapshot with unavailable entities cannot signal an all-clear.
+            coord.last_update_success = False
+            coord.data = {}
+            coordinators[uid] = coord
 
+    failure = next(
+        (
+            error
+            for error in results
+            if isinstance(error, ConfigEntryNotReady)
+            and error.translation_domain == DOMAIN
+            and error.translation_key
+        ),
+        None,
+    )
+    if not ready:
+        if failure:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key=failure.translation_key,
+                translation_placeholders=failure.translation_placeholders,
+            ) from None
+        if results and all(isinstance(r, ConfigEntryAuthFailed) for r in results):
+            raise ConfigEntryAuthFailed("Divera authentication failed")
+        raise ConfigEntryNotReady("No Divera account available for first refresh")
+    if ready < len(relations):
+        if failure:
+            _LOGGER.warning(
+                "Some Divera accounts are unavailable (%s)", failure.translation_key
+            )
+        else:
+            _LOGGER.warning("Some Divera accounts are unavailable")
+
+    home_mode = config_entry.data.get(D_HOME_MODE, False)
+    platforms = [Platform.SENSOR] if home_mode else PLATFORMS
+    hass.data.setdefault(DOMAIN, {})[cluster_id] = {
+        D_COORDINATOR: coordinators,
+        "platforms": platforms,
+    }
+    if not home_mode:
+        for coordinator in coordinators.values():
+            manager = DiveraAlarmEventBusManager(hass, coordinator)
+            manager.start()
+            config_entry.async_on_unload(manager.stop)
+    await hass.config_entries.async_forward_entry_setups(config_entry, platforms)
     return True
 
 
-async def async_unload_entry(
-    hass: HomeAssistant,
-    config_entry: ConfigEntry,
-) -> bool:
-    """Unload a config entry."""
-    cluster_name = config_entry.data.get(D_CLUSTER_NAME)
+async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+    """Unload the platforms originally loaded, even if options just changed."""
     cluster_id = config_entry.data.get(D_CLUSTER_ID)
-
-    _LOGGER.debug("Start removing cluster: %s (%s)", cluster_name, cluster_id)
-
-    if not await hass.config_entries.async_unload_platforms(config_entry, PLATFORMS):
+    clusters = hass.data.get(DOMAIN, {})
+    platforms = clusters.get(cluster_id, {}).get("platforms", PLATFORMS)
+    if not await hass.config_entries.async_unload_platforms(config_entry, platforms):
         return False
 
-    if DOMAIN in hass.data:
-        hass.data[DOMAIN].pop(cluster_id, None)
-        if not hass.data[DOMAIN]:
-            hass.data.pop(DOMAIN, None)
-            async_remove_diveracontrol_log_handler(hass)
-
-    _LOGGER.info("Successfully removed cluster %s (%s)", cluster_name, cluster_id)
+    clusters.pop(cluster_id, None)
+    if not clusters:
+        hass.data.pop(DOMAIN, None)
     return True
 
 
@@ -421,14 +278,15 @@ async def async_remove_config_entry_device(
     if ucr_id not in user_cluster_relations:
         return False
 
+    # Home mode has no personal devices. Removing a leftover registry entry
+    # must not revoke the account that supplies the anonymous counter.
+    if config_entry.data.get(D_HOME_MODE, False):
+        return True
+
     # Keep at least one relation in the entry; removing the last one would
     # leave an invalid cluster config entry.
     if len(user_cluster_relations) <= 1:
-        _LOGGER.warning(
-            "Cannot remove last user relation %s from cluster %s",
-            ucr_id,
-            config_entry.data.get(D_CLUSTER_ID, "unknown"),
-        )
+        _LOGGER.warning("Cannot remove last user relation")
         return False
 
     updated_relations = dict(user_cluster_relations)
@@ -445,11 +303,7 @@ async def async_remove_config_entry_device(
         0.1
     )  # allow HA to process the reload before returning, thus avoiding race conditions
 
-    _LOGGER.info(
-        "Removed user relation %s from cluster %s via device deletion",
-        ucr_id,
-        config_entry.data.get(D_CLUSTER_ID, "unknown"),
-    )
+    _LOGGER.info("Removed user relation via device deletion")
     return True
 
 
@@ -457,85 +311,18 @@ def _remove_old_entity_entries(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
 ) -> None:
-    """Remove ALL old DiveraControl entities AND devices with old patterns."""
+    """Remove only entries owned by this migration, never unrelated devices."""
     try:
         ent_reg = er.async_get(hass)
         dev_reg = dr.async_get(hass)
-
-        # === ENTITY REGISTRY BEREINIGEN ===
-        # 1. Alle Entitäten des aktuellen config_entry_id
-        entries = [
-            e
-            for e in ent_reg.entities.values()
-            if e.config_entry_id == config_entry.entry_id
-        ]
-
-        # 2. Alle Entitäten mit alten unique_id-Mustern (auch orphaned!)
-        old_pattern_entries = [
-            e
-            for e in ent_reg.entities.values()
-            if e.unique_id.endswith(
-                ("_cluster_address", "_cluster", "_user_cluster_relation")
-            )
-            and e.platform == "diveracontrol"
-        ]
-
-        # 3. Zusammenführen und Duplikate vermeiden
-        all_entries_to_remove = []
-        seen_entity_ids = set()
-        for entry in entries + old_pattern_entries:
-            if entry.entity_id not in seen_entity_ids:
-                all_entries_to_remove.append(entry)
-                seen_entity_ids.add(entry.entity_id)
-
-        # 4. Entitäten löschen
-        for entry in all_entries_to_remove:
-            _LOGGER.info(
-                "Migration: removing old entity %s (unique_id=%s, config_entry_id=%s)",
-                entry.entity_id,
-                entry.unique_id,
-                entry.config_entry_id,
-            )
-            ent_reg.async_remove(entry.entity_id)
-
-        # === DEVICE REGISTRY BEREINIGEN ===
-        # 1. Alle Devices des aktuellen config_entry_id
-        devices = dr.async_entries_for_config_entry(dev_reg, config_entry.entry_id)
-
-        # 2. Alle Devices mit alten Identifier-Mustern (z.B. aus v1.4.1)
-        # In v1.4.1: identifiers = [["diveracontrol", "<cluster_id>"]]
-        # In v2.0.0: identifiers = [["diveracontrol", "<ucr_id>"]]
-        old_pattern_devices = [
-            d
-            for d in dev_reg.devices
-            if any(
-                identifier[0] == DOMAIN
-                and identifier[1] in config_entry.data.get(D_RELATIONS_KEY, {})
-                for identifier in d.identifiers
-            )
-            or not get_device_config_entry_ids(d)  # Orphaned devices
-        ]
-
-        # 3. Zusammenführen und Duplikate vermeiden
-        all_devices_to_remove = []
-        seen_device_ids = set()
-        for device in devices + old_pattern_devices:
-            if device.id not in seen_device_ids:
-                all_devices_to_remove.append(device)
-                seen_device_ids.add(device.id)
-
-        # 4. Devices löschen
-        for device in all_devices_to_remove:
-            _LOGGER.info(
-                "Migration: removing old device %s (name=%s, config_entry_id=%s)",
-                device.id,
-                device.name_by_user or device.name,
-                get_device_config_entry_ids(device) or None,
-            )
-            dev_reg.async_remove_device(device.id)
-
-    except Exception:
-        _LOGGER.exception("Failed to remove old registry entries")
+        for entity in list(ent_reg.entities.values()):
+            if entity.config_entry_id == config_entry.entry_id:
+                ent_reg.async_remove(entity.entity_id)
+        for device in dr.async_entries_for_config_entry(dev_reg, config_entry.entry_id):
+            if get_device_config_entry_ids(device) == (config_entry.entry_id,):
+                dev_reg.async_remove_device(device.id)
+    except Exception:  # noqa: BLE001 - registry errors may include private data
+        _LOGGER.error("Failed to remove old registry entries")
 
 
 def _migrate_to_v1_2_0(
@@ -670,17 +457,15 @@ def _migrate_to_v2_0_0_offline(
     working; cluster metadata that requires API access is filled from the
     previous entry data.
     """
-    _LOGGER.warning(
-        "Divera API unreachable during migration to v2.0.0, migrating config "
-        "entry %s offline with stored data",
-        config_entry.entry_id,
-    )
-    cluster_data = {
+    _LOGGER.warning("Divera API unreachable, migrating offline")
+    cluster_data: dict = {
         D_CLUSTER_ID: str(
             config_entry.data.get(D_CLUSTER_ID, config_entry.unique_id or "")
         ),
         D_CLUSTER_NAME: config_entry.data.get(D_CLUSTER_NAME, ""),
     }
+    if not config_entry.data.get(D_CLUSTER_ID):
+        cluster_data[PENDING_CLUSTER] = True
     user_cluster_relations = _build_v2_user_cluster_relations(
         config_entry,
         accesskey=config_entry.data.get("api_key", ""),
@@ -724,14 +509,14 @@ async def _migrate_to_v2_0_0(
         D_ACCESSKEY: config_entry.data.get("api_key", ""),
     }
     base_api_url = config_entry.data.get(D_BASE_API_URL, BASE_API_URL)
+    if not _valid_endpoint(hass, config_entry):
+        return None
     config_api = DiveraAPIClient(hass, base_api_url)
     validation_errors, clusters = await config_api.request_access(user_input)
     if validation_errors:
         if validation_errors.get("base") == "cannot_connect":
             return _migrate_to_v2_0_0_offline(hass, config_entry)
-        _LOGGER.error(
-            "API key validation failed during migration: %s", validation_errors
-        )
+        _LOGGER.error("API key validation failed during migration")
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -750,9 +535,7 @@ async def _migrate_to_v2_0_0(
         None,
     )
     if migrated_cluster is None:
-        _LOGGER.error(
-            "No matching cluster found for UCR_ID %s during migration to v2.0.0", ucr_id
-        )
+        _LOGGER.error("No matching cluster found during migration")
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -878,11 +661,7 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
     # if any migration step was performed
     if migrated or current_version != VERSION or current_minor_version != MINOR_VERSION:
         if clear_registry_entries:
-            _LOGGER.info(
-                "Migration: clearing old registry entries for config entry %s due to "
-                "breaking changes",
-                config_entry.entry_id,
-            )
+            _LOGGER.info("Migration: clearing obsolete registry entries")
             _remove_old_entity_entries(hass, config_entry)
         # Align the entry's unique_id with the v2.0.0 config flow convention
         # (cluster_id instead of the v1.x ucr_id) to keep duplicate detection
@@ -893,12 +672,7 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
             and new_unique_id
             and config_entry.unique_id != new_unique_id
         ):
-            _LOGGER.info(
-                "Migration: updating unique_id of config entry %s from %s to %s",
-                config_entry.entry_id,
-                config_entry.unique_id,
-                new_unique_id,
-            )
+            _LOGGER.info("Migration: updating entry identity")
             hass.config_entries.async_update_entry(
                 config_entry,
                 data=updated_data,

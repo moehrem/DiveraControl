@@ -171,3 +171,18 @@ def test_has_permission_does_not_raise() -> None:
         pass
     else:
         raise AssertionError("check('news') should raise HomeAssistantError")
+
+
+def test_nonempty_negative_flags_do_not_grant_writes():
+    for value in ("false", "0", "no", 2, ["yes"]):
+        permissions = _permissions(
+            {
+                "management": value,
+                "status": True,
+                "status_manual": True,
+                "status_vehicle": True,
+                "status_actions": {"set_all": value, "vehicle_all": value},
+            }
+        )
+        assert not permissions.can_write_user_status(4)
+        assert not permissions.can_write_vehicle_status(7)

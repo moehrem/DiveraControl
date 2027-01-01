@@ -29,7 +29,7 @@ from .const import (
     I_VEHICLE,
 )
 from .coordinator import DiveraCoordinator
-from .divera_permissions import DiveraPermissions
+from .divera_permissions import coordinator_permissions
 from .entity import BaseDiveraEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,23 +37,6 @@ _LOGGER = logging.getLogger(__name__)
 type EntityFactory[T: BaseDiveraEntity] = Callable[[DiveraCoordinator, str], T]
 type IdReader = Callable[[dict[str, Any]], set[str]]
 type UniqueIdBuilder = Callable[[str, str], str]
-
-
-def _coordinator_permissions(coordinator: DiveraCoordinator) -> DiveraPermissions:
-    """Return the permission handler of a coordinator, tolerating mocks.
-
-    Args:
-        coordinator: Coordinator whose permissions are requested.
-
-    Returns:
-        DiveraPermissions: The coordinator's permission handler or a fresh
-        (empty, fail-open for reads) instance when unavailable.
-    """
-    permissions = getattr(coordinator, "api", None)
-    permissions = getattr(permissions, "permissions", None)
-    if isinstance(permissions, DiveraPermissions):
-        return permissions
-    return DiveraPermissions()
 
 
 class DiveraSensorManager:
@@ -165,7 +148,7 @@ def DiveraAvailabilitySensorManager(  # pylint: disable=invalid-name
         async_add_entities=async_add_entities,
         get_current_ids=lambda data: (
             set()
-            if not _coordinator_permissions(coordinator).has_status_permission()
+            if not coordinator_permissions(coordinator).has_status_permission()
             else set(data.get(D_CLUSTER, {}).get(D_STATUS, {}).keys())
         ),
         build_unique_id=lambda ucr_id, item_id: f"{ucr_id}_availability_{item_id}",
@@ -189,7 +172,7 @@ def DiveraVehicleStatusSensorManager(  # pylint: disable=invalid-name
         get_current_ids=lambda data: {
             item_id
             for item_id in data.get(D_CLUSTER, {}).get(D_VEHICLE, {})
-            if not _coordinator_permissions(coordinator).can_write_vehicle_status(
+            if not coordinator_permissions(coordinator).can_write_vehicle_status(
                 item_id
             )
         },
@@ -213,7 +196,7 @@ def DiveraUserStatusSensorManager(  # pylint: disable=invalid-name
         async_add_entities=async_add_entities,
         get_current_ids=lambda data: (
             set()
-            if _coordinator_permissions(coordinator).can_write_user_status()
+            if not data or coordinator_permissions(coordinator).can_write_user_status()
             else {"user_status"}
         ),
         build_unique_id=lambda ucr_id, item_id: f"{ucr_id}_{item_id}",
@@ -227,16 +210,22 @@ def DiveraUserStatusSensorManager(  # pylint: disable=invalid-name
 # -------------------------
 
 
+def _unit_attributes(data: dict[str, Any]) -> dict[str, Any]:
+    """Read metadata from the latest poll, including after delayed startup."""
+    cluster = data.get(D_CLUSTER, {})
+    address = cluster.get("address")
+    return {
+        **(address if isinstance(address, dict) else {}),
+        "shortname": cluster.get("shortname"),
+    }
+
+
 class DiveraUnitSensor(BaseDiveraEntity):
     """Sensor to represent a divera-unit."""
 
     def __init__(self, coordinator: DiveraCoordinator) -> None:
         """Init class DiveraUnitSensor."""
         super().__init__(coordinator)
-
-        cluster_data = coordinator.data.get(D_CLUSTER, {})
-        self.cluster_shortname = cluster_data.get("shortname", "Unknown")
-        self.cluster_address = cluster_data.get("address", {"error": "no address data"})
 
         # static entity attributes
         self._attr_has_entity_name = False
@@ -256,8 +245,7 @@ class DiveraUnitSensor(BaseDiveraEntity):
         """Return extra state attributes."""
         return {
             "cluster_id": self.cluster_id,
-            "shortname": self.cluster_shortname,
-            **self.cluster_address,
+            **_unit_attributes(self.coordinator.data),
         }
 
 
@@ -267,10 +255,6 @@ class DiveraUserSensor(BaseDiveraEntity):
     def __init__(self, coordinator: DiveraCoordinator) -> None:
         """Init class DiveraUserSensor."""
         super().__init__(coordinator)
-
-        cluster_data = coordinator.data.get(D_CLUSTER, {})
-        self.cluster_shortname = cluster_data.get("shortname", "Unknown")
-        self.cluster_address = cluster_data.get("address", {"error": "no address data"})
 
         # static entity attributes
         self._attr_has_entity_name = False
@@ -290,8 +274,7 @@ class DiveraUserSensor(BaseDiveraEntity):
         """Return extra state attributes."""
         return {
             "ucr_id": self.ucr_id,
-            "shortname": self.cluster_shortname,
-            **self.cluster_address,
+            **_unit_attributes(self.coordinator.data),
         }
 
 
@@ -310,9 +293,9 @@ class DiveraOpenAlarmsSensor(BaseDiveraEntity):
         self.entity_id = f"sensor.{self.ucr_id}_open_alarms"
 
     @property
-    def state(self) -> int:
-        """Return number of open alarms."""
-        return self.coordinator.data.get(D_ALARM, {}).get(D_OPEN_ALARMS, 0)
+    def state(self) -> int | None:
+        """A missing alarm collection has no known count."""
+        return self.coordinator.data.get(D_ALARM, {}).get(D_OPEN_ALARMS)
 
 
 class DiveraAvailabilitySensor(BaseDiveraEntity):
@@ -384,7 +367,12 @@ class DiveraLastAlarmSensor(BaseDiveraEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         """Restore the last alarm across restarts."""
         await super().async_added_to_hass()
-        if self._get_last_alarm_data() is not None:
+        alarm = self.coordinator.data.get(D_ALARM, {})
+        if (
+            alarm.get(D_OPEN_ALARMS) != 0
+            or alarm.get("items")
+            or alarm.get(D_LAST_ALARM)
+        ):
             return
         last_state = await self.async_get_last_state()
         if last_state is None or not last_state.attributes:
@@ -394,10 +382,10 @@ class DiveraLastAlarmSensor(BaseDiveraEntity, RestoreEntity):
     def _get_last_alarm_data(self) -> dict[str, Any] | None:
         """Get last alarm data safely, return None if alarm doesn't exist."""
 
-        return (
-            self.coordinator.data.get(D_ALARM, {}).get(D_LAST_ALARM)
-            or self._restored_last_alarm
-        )
+        alarm = self.coordinator.data.get(D_ALARM, {})
+        if D_OPEN_ALARMS not in alarm or alarm.get("items"):
+            self._restored_last_alarm = None
+        return alarm.get(D_LAST_ALARM) or self._restored_last_alarm
 
     @property
     def available(self) -> bool:

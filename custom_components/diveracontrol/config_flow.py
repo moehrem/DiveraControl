@@ -1,10 +1,6 @@
 """Config flow for DiveraControl integration."""
 
-import logging
-
-# from typing import Any, ClassVar, dict, List, Optional, Set
-from collections.abc import Callable
-from typing import Any, ClassVar
+from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
@@ -13,21 +9,28 @@ from homeassistant.core import callback
 from .calendar_filters import with_calendar_filter_defaults
 from .const import (
     BASE_API_URL,
+    D_ACCESSKEY,
     D_BASE_API_URL,
     D_CLUSTER_ID,
     D_CLUSTER_NAME,
+    D_HOME_MODE,
     D_RELATIONS_KEY,
+    D_UCR_ID,
+    D_USERNAME,
     DOMAIN,
     MINOR_VERSION,
     VERSION,
 )
-from .divera_api import DiveraAPIClient
+from .credentials import validate_replacement
+from .divera_api import DiveraAPIClient, is_valid_base_url
 from .options_flow import DiveraControlOptionsFlow
 from .schemas import (
     get_api_key_form_schema,
     get_login_form_schema,
     get_multi_cluster_form_schema,
+    replacement_key_schema,
 )
+from .utils import has_account_conflict
 
 # Abort reasons
 ABORT_REASON_NO_HUBS = "no_new_hubs_found"
@@ -35,11 +38,6 @@ ABORT_REASON_ALREADY_CONFIGURED = "already_configured"
 ABORT_REASON_MERGE_SUCCESS = "merge_successful"
 ABORT_REASON_UNKNOWN_STEP = "unknown_step"
 
-# Error codes
-ERROR_API_KEY = "api_key_error"
-ERROR_LOGIN = "login_error"
-
-_LOGGER = logging.getLogger(__name__)
 STEP_USER = "user"
 STEP_LOGIN = "login"
 STEP_API_KEY = "accesskey"
@@ -52,19 +50,12 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = VERSION
     MINOR_VERSION = MINOR_VERSION
 
-    # Form handlers mapping (class-level constant)
-    FORM_HANDLERS: ClassVar[dict[str, Any]] = {
-        STEP_USER: "_show_login_form",
-        STEP_LOGIN: "_show_login_form",
-        STEP_API_KEY: "_show_api_key_form",
-        STEP_MULTI_CLUSTER: "_show_multi_cluster_form",
-    }
-
     def __init__(self) -> None:
         """Initialize the config flow."""
         self.final_entry: dict[str, Any] | None = None
         self.possible_entries: dict[str, dict[str, Any]] = {}
         self.errors: dict[str, str] = {}
+        self._reauth_user: str = ""
 
     @staticmethod
     @callback
@@ -76,8 +67,45 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
         self,
         user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
-        """Handle Home Assistant's initial user step by forwarding to login."""
-        return await self.async_step_login(user_input)
+        """Offer both supported credentials without requiring a failed login."""
+        return self.async_show_menu(
+            step_id=STEP_USER, menu_options=[STEP_LOGIN, STEP_API_KEY]
+        )
+
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
+        """Renew a single relation, keeping every other user intact."""
+        relations = entry_data.get(D_RELATIONS_KEY, {})
+        default_id = next(iter(relations)) if len(relations) == 1 else ""
+        self._reauth_user = str(entry_data.get(D_UCR_ID, default_id))
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Validate a replacement before updating the entry."""
+        entry = self._get_reauth_entry()
+        relations = entry.data.get(D_RELATIONS_KEY, {})
+        uid = next((k for k in relations if str(k) == self._reauth_user), None)
+        if uid is None:
+            return self.async_abort(reason="unknown_step")
+        errors = {}
+        if user_input is not None:
+            key = user_input[D_ACCESSKEY].strip()
+            error = await validate_replacement(self.hass, entry, str(uid), key)
+            if error is None:
+                updated = {**relations, uid: {**relations[uid], D_ACCESSKEY: key}}
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={D_RELATIONS_KEY: updated}
+                )
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=replacement_key_schema(),
+            description_placeholders={
+                "username": str(relations[uid].get(D_USERNAME, uid))
+            },
+            errors=errors,
+        )
 
     async def async_step_login(
         self,
@@ -88,7 +116,7 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._show_login_form()
         return await self._validate_user_data(user_input)
 
-    async def async_step_api_key(
+    async def async_step_accesskey(
         self,
         user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
@@ -105,13 +133,9 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is None:
             return self._show_multi_cluster_form()
 
-        _selected_cluster = user_input["clusters"]
-        _selected_cluster_id = self._get_cluster_id_by_name(_selected_cluster)
-
-        if _selected_cluster_id is None:
-            return self.async_abort(reason="unknown_step")
-
-        self.final_entry = self.possible_entries.get(_selected_cluster_id)
+        self.final_entry = self.possible_entries.get(user_input["clusters"])
+        if self.final_entry is None:
+            return self.async_abort(reason=ABORT_REASON_UNKNOWN_STEP)
         return await self._upsert_cluster()
 
     def _show_form(
@@ -150,28 +174,17 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def _show_multi_cluster_form(self) -> ConfigFlowResult:
         """Show cluster picker when multiple clusters are available."""
-        cluster_names = [
-            entry_data[D_CLUSTER_NAME] for entry_data in self.possible_entries.values()
-        ]
-        return self._show_form(
-            STEP_MULTI_CLUSTER,
-            get_multi_cluster_form_schema(cluster_names),
-        )
-
-    def _get_cluster_id_by_name(self, cluster_name: str) -> str | None:
-        """Resolve a selected cluster name back to its cluster id."""
-        return next(
-            (
-                cluster_id
-                for cluster_id, entry_data in self.possible_entries.items()
-                if entry_data[D_CLUSTER_NAME] == cluster_name
-            ),
-            None,
-        )
+        units = {
+            uid: entry[D_CLUSTER_NAME] for uid, entry in self.possible_entries.items()
+        }
+        return self._show_form(STEP_MULTI_CLUSTER, get_multi_cluster_form_schema(units))
 
     async def _request_possible_entries(self, user_input: dict[str, Any]) -> None:
         """Call API for access validation and candidate clusters."""
         base_api_url = user_input.get(D_BASE_API_URL, BASE_API_URL)
+        if not is_valid_base_url(base_api_url):
+            self.errors = {"base": "invalid_url"}
+            return
         config_flow_api = DiveraAPIClient(self.hass, base_api_url)
         self.errors, self.possible_entries = await config_flow_api.request_access(
             user_input
@@ -197,7 +210,15 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
         await self._request_possible_entries(user_input)
 
         if self.errors:
-            return await self._error_handling()
+            if (
+                D_ACCESSKEY in user_input
+                or self.errors.get("base") == "invalid_credentials"
+            ):
+                return self._show_api_key_form(user_input)
+            return self._show_login_form(user_input)
+
+        for candidate in self.possible_entries.values():
+            candidate[D_HOME_MODE] = user_input.get(D_HOME_MODE, False)
 
         self._handle_duplicates()
 
@@ -206,27 +227,6 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
             return cluster_step
 
         return await self._upsert_cluster()
-
-    async def _error_handling(self) -> ConfigFlowResult:
-        """Handle errors by showing the current form again with error messages."""
-        error_number = self.errors.get("number", 0)
-        if error_number != 0:
-            return self._show_api_key_form()
-
-        cur_step = self.cur_step
-        assert cur_step is not None
-        cur_step_id = cur_step.get("step_id", STEP_USER)
-
-        # Mapping: step_id -> form_handler
-        form_handlers: dict[str, Callable[[], ConfigFlowResult]] = {
-            STEP_USER: self._show_login_form,
-            STEP_LOGIN: self._show_login_form,
-            STEP_API_KEY: self._show_api_key_form,
-            STEP_MULTI_CLUSTER: self._show_multi_cluster_form,
-        }
-
-        handler = form_handlers.get(cur_step_id, self._show_login_form)
-        return handler()
 
     def _get_existing_ucr_ids(self, entry: ConfigEntry) -> set[str]:
         """Extract all UCR IDs from an existing config entry.
@@ -281,12 +281,6 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
             if duplicate_ucr_ids:
-                _LOGGER.debug(
-                    "Removing %d duplicate users for cluster '%s': %s",
-                    len(duplicate_ucr_ids),
-                    cluster_id,
-                    ", ".join(sorted(duplicate_ucr_ids)),
-                )
                 # Remove duplicates using dict comprehension
                 cluster_data[D_RELATIONS_KEY] = {
                     ucr_id: relation_data
@@ -353,6 +347,13 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
             if isinstance(relation_data, dict)
         }
 
+        if has_account_conflict(
+            self.hass,
+            new_relations,
+            existing_config_entry.entry_id if existing_config_entry else None,
+        ):
+            return self.async_abort(reason="account_conflict")
+
         # Case 1: Create new cluster entry
         if existing_config_entry is None:
             if not new_relations:
@@ -362,6 +363,19 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 D_RELATIONS_KEY: new_relations,
             }
             return await self._create_cluster()
+
+        # A merge must never send a new credential to a different API or
+        # silently broaden the data exposed for a home-mode user.
+        current = existing_config_entry.data
+        current_url = current.get(D_BASE_API_URL, BASE_API_URL)
+        new_url = self.final_entry.get(D_BASE_API_URL, BASE_API_URL)
+        if (
+            not is_valid_base_url(current_url)
+            or current_url.rstrip("/") != new_url.rstrip("/")
+            or current.get(D_HOME_MODE, False)
+            != self.final_entry.get(D_HOME_MODE, False)
+        ):
+            return self.async_abort(reason="settings_mismatch")
 
         # Case 2: No new relations to add
         if not new_relations:
@@ -393,12 +407,6 @@ class DiveraControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 **existing_config_entry.data,
                 D_RELATIONS_KEY: merged_relations,
             },
-        )
-
-        _LOGGER.debug(
-            "Added %d new user relation(s) to existing cluster '%s'",
-            added_relations,
-            selected_cluster_id,
         )
 
         self.hass.config_entries.async_schedule_reload(existing_config_entry.entry_id)

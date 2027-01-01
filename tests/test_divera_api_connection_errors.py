@@ -1,284 +1,209 @@
-"""Tests for DiveraAPIClient error handling of connection failures."""
+"""Client transport policy and safe diagnostic output."""
 
+import logging
+import traceback
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
-from aiohttp import (
-    ClientConnectorCertificateError,
-    ClientConnectorDNSError,
-    ClientError,
-    ServerDisconnectedError,
+from aiohttp import ClientConnectorDNSError, ClientError, ClientResponseError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.diveracontrol.divera_api import DiveraAPIClient
+from custom_components.diveracontrol.divera_api import (
+    DiveraAPIClient,
+    is_valid_base_url,
+)
+
+BASE = "https://example.invalid/installation/"
+MARKER = "synthetic-private-marker"
 
 
 @pytest.fixture
-def mock_session() -> MagicMock:
-    """Mock the client session used by DiveraAPIClient."""
-    session = MagicMock()
-    session.request = MagicMock(side_effect=ClientError("placeholder"))
+def session():
     with patch(
-        "custom_components.diveracontrol.divera_api.async_get_clientsession",
-        return_value=session,
-    ):
-        yield session
+        "custom_components.diveracontrol.divera_api._get_session"
+    ) as get_session:
+        yield get_session.return_value
 
 
-def _make_client(hass: HomeAssistant, session: MagicMock) -> DiveraAPIClient:
-    """Create a DiveraAPIClient bound to the mocked session."""
-    client = DiveraAPIClient(hass, "https://www.divera247.com/api", timeout=1)
-    client._session = session
-    return client
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://example.invalid",
+        "https:",
+        "https:///empty",
+        "//missing",
+        "https://user:pass@example.invalid",
+        "https://example.invalid?param",
+        "https://example.invalid#part",
+        "https://example.invalid:99999",
+        "https://example.invalid:0",
+        "https://bad host/",
+        "https://bad\\host/",
+    ],
+)
+async def test_invalid_target_rejected_before_session(hass, session, value):
+    assert not is_valid_base_url(value)
+    with pytest.raises(HomeAssistantError) as error:
+        DiveraAPIClient(hass, value)
+    assert error.value.translation_key == "api_invalid_url"
+    session.request.assert_not_called()
 
 
-async def test_connection_error_includes_url_and_cause(
-    hass: HomeAssistant, mock_session: MagicMock
-) -> None:
-    """ClientError without request_info still reports the built URL and cause."""
-    mock_session.request = MagicMock(side_effect=ClientError("Connection refused"))
-    client = _make_client(hass, mock_session)
+@pytest.mark.parametrize(
+    "value", [BASE, "https://[::1]:8443/", "https://example.invalid:9443/sub/path"]
+)
+def test_https_installation_targets(value):
+    assert is_valid_base_url(value)
 
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await client._request("/v2/pullall", "GET", params={"accesskey": "secret"})
 
-    err = exc_info.value
-    assert err.translation_domain == "diveracontrol"
-    assert err.translation_key == "api_connect_failed"
-    placeholders = err.translation_placeholders
-    assert placeholders["method"] == "GET"
-    assert (
-        placeholders["url"]
-        == "https://www.divera247.com/api/v2/pullall?accesskey=%2A%2A%2A"
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        (401, ConfigEntryAuthFailed),
+        (403, ConfigEntryAuthFailed),
+        (404, HomeAssistantError),
+        (503, ConfigEntryNotReady),
+    ],
+)
+async def test_error_chain_does_not_render_private_data(
+    hass, session, caplog, status, expected
+):
+    caplog.set_level(logging.DEBUG)
+    client = DiveraAPIClient(hass, BASE, max_retries=0)
+    error = ClientResponseError(
+        MagicMock(real_url=BASE + "?accesskey=" + MARKER),
+        (),
+        status=status,
+        message=MARKER,
     )
-    assert "secret" not in placeholders["url"]
-    assert "Connection refused" in placeholders["details"]
+    session.request.side_effect = error
+    with pytest.raises(expected) as result:
+        await client._request("pull/all", params={"accesskey": MARKER})
+    assert result.value.translation_placeholders == {"status": str(status)}
+    assert MARKER not in "".join(traceback.format_exception(result.value))
+    assert MARKER not in caplog.text
+    session.request.assert_called_once()
 
 
-async def test_connection_error_uses_request_info_url(
-    hass: HomeAssistant, mock_session: MagicMock
-) -> None:
-    """When request_info is available, its URL is used and redacted."""
-    err = ClientError("Cannot resolve host")
-    err.request_info = MagicMock()
-    err.request_info.real_url = "https://www.divera247.com/api/v2/pullall?accesskey=x"
-    mock_session.request = MagicMock(side_effect=err)
-    client = _make_client(hass, mock_session)
-
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await client._request("/v2/pullall", "GET")
-
-    placeholders = exc_info.value.translation_placeholders
-    assert placeholders["url"].startswith("https://www.divera247.com/api/v2/pullall")
-    assert "Cannot resolve host" in placeholders["details"]
-    assert "accesskey=x" not in placeholders["url"]
-
-
-async def test_connection_error_never_reports_unknown_url(
-    hass: HomeAssistant, mock_session: MagicMock
-) -> None:
-    """The URL placeholder 'unknown' must no longer appear in the message."""
-    mock_session.request = MagicMock(side_effect=ClientError("ssl handshake failed"))
-    client = _make_client(hass, mock_session)
-
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await client._request("/v2/pullall", "POST")
-
-    placeholders = exc_info.value.translation_placeholders
-    assert placeholders["url"].startswith("https://www.divera247.com/api/v2/pullall")
-    assert "ssl handshake failed" in placeholders["details"]
-
-
-def _connector_error(cls: type, errno: int | None, strerror: str | None) -> ClientError:
-    """Build an aiohttp connector error with a realistic os_error."""
-    os_error = OSError(errno, strerror) if errno is not None else OSError(strerror)
-    err = cls(MagicMock(host="www.divera247.com", port=443, ssl=True), os_error)
-    return err
-
-
-def test_describe_client_error_dns() -> None:
-    """DNS connector errors include errno, strerror and a DNS hint."""
-    err = _connector_error(ClientConnectorDNSError, -2, "Name or service not known")
-    msg = DiveraAPIClient._describe_client_error(err)
-
-    assert "Name or service not known" in msg
-    assert "OS error -2" in msg
-    assert "DNS resolution failed" in msg
-
-
-def test_describe_client_error_certificate() -> None:
-    """Certificate errors include the certificate hint."""
-    os_error = OSError("certificate verify failed")
-    err = ClientConnectorCertificateError(
-        MagicMock(host="www.divera247.com", port=443, ssl=True), os_error
+async def test_dns_error_keeps_safe_hint(hass, session):
+    session.request.side_effect = ClientConnectorDNSError(
+        MagicMock(host="example.invalid", port=443, ssl=True), OSError(-2, MARKER)
     )
-    msg = DiveraAPIClient._describe_client_error(err)
-
-    assert "TLS certificate rejected" in msg
-    assert "certificate verify failed" in msg
-
-
-def test_describe_client_error_plain_client_error() -> None:
-    """Plain ClientError without os_error degrades gracefully."""
-    err = ClientError("something odd happened")
-    msg = DiveraAPIClient._describe_client_error(err)
-
-    assert "something odd happened" in msg
+    client = DiveraAPIClient(hass, BASE)
+    with pytest.raises(ConfigEntryNotReady) as exc:
+        await client._request("pull/all")
+    assert "DNS" in exc.value.translation_placeholders["details"]
+    assert MARKER not in "".join(traceback.format_exception(exc.value))
 
 
-def test_describe_client_error_empty_message() -> None:
-    """An empty message falls back to the class name."""
-    err = ClientError("")
-    msg = DiveraAPIClient._describe_client_error(err)
-
-    assert "ClientError" in msg
-
-
-def test_describe_client_error_server_disconnected() -> None:
-    """ServerDisconnectedError gets its own hint."""
-    err = ServerDisconnectedError("server closed connection")
-    msg = DiveraAPIClient._describe_client_error(err)
-
-    assert "server closed connection" in msg
-    assert "closed the connection unexpectedly" in msg
-
-
-async def test_connection_error_message_includes_os_error_details(
-    hass: HomeAssistant, mock_session: MagicMock
-) -> None:
-    """The raised HomeAssistantError contains the structured os_error info."""
-    err = _connector_error(ClientConnectorDNSError, -2, "Name or service not known")
-    mock_session.request = MagicMock(side_effect=err)
-    client = _make_client(hass, mock_session)
-
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await client._request("/v2/pullall", "GET")
-
-    placeholders = exc_info.value.translation_placeholders
-    assert "OS error -2: Name or service not known" in placeholders["details"]
-    assert "DNS resolution failed" in placeholders["details"]
-
-
-async def test_request_retries_transient_server_error(
-    hass: HomeAssistant, mock_session: MagicMock
-) -> None:
-    """5xx responses are retried and succeed on a later attempt."""
-    from aiohttp import ClientResponseError, RequestInfo
-
-    call_count = {"n": 0}
-
+@pytest.mark.parametrize(
+    "failure", [TimeoutError(), ClientResponseError(MagicMock(), (), status=503)]
+)
+async def test_transient_get_retries(hass, session, failure):
+    client = DiveraAPIClient(hass, BASE, max_retries=1)
     ok = MagicMock()
-    ok.status = 200
-    ok.json = AsyncMock(return_value={"success": True})
-    ok.raise_for_status = MagicMock()
+    ok.__aenter__.return_value = MagicMock(status=200)
+    ok.__aenter__.return_value.json = AsyncMock(return_value={"success": True})
+    session.request.side_effect = [failure, ok]
+    with patch(
+        "custom_components.diveracontrol.divera_api.asyncio.sleep",
+        new_callable=AsyncMock,
+    ) as sleep:
+        assert await client._request("pull/all") == {"success": True}
+        sleep.assert_awaited_once_with(1)
+    assert session.request.call_count == 2
 
-    class FakeCtx:
-        def __init__(self, response):
-            self._response = response
 
-        async def __aenter__(self):
-            return self._response
+async def test_get_timeout_exhausted(hass, session):
+    client = DiveraAPIClient(hass, BASE, max_retries=1)
+    session.request.side_effect = TimeoutError()
+    with patch(
+        "custom_components.diveracontrol.divera_api.asyncio.sleep",
+        new_callable=AsyncMock,
+    ), pytest.raises(ConfigEntryNotReady) as exc:
+        await client._request("pull/all")
+    assert exc.value.translation_key == "api_timeout"
+    assert exc.value.translation_placeholders == {"method": "GET", "attempts": "2"}
 
-        async def __aexit__(self, *exc):
-            return False
 
-    err = ClientResponseError(
-        RequestInfo("https://www.divera247.com/api/v2/pullall", "GET", {}),
-        (),
-        status=503,
-        message="Service Unavailable",
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        TimeoutError(),
+        ClientError(MARKER),
+        ClientResponseError(MagicMock(), (), status=503),
+    ],
+)
+async def test_ambiguous_write_never_retried(hass, session, method, failure):
+    client = DiveraAPIClient(hass, BASE)
+    session.request.side_effect = failure
+    with pytest.raises(HomeAssistantError) as exc:
+        await client._request("alarms", method, payload={"title": MARKER})
+    assert exc.value.translation_key == "api_write_unknown"
+    assert MARKER not in "".join(traceback.format_exception(exc.value))
+    session.request.assert_called_once()
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+async def test_redirect_not_followed(hass, session, status):
+    client = DiveraAPIClient(hass, BASE)
+    session.request.return_value.__aenter__.return_value = MagicMock(status=status)
+    with pytest.raises(HomeAssistantError) as exc:
+        await client._request_auth_login("user", MARKER)
+    assert exc.value.translation_key == "api_http_error"
+    session.request.assert_called_once()
+    assert session.request.call_args.kwargs["allow_redirects"] is False
+
+
+@pytest.mark.parametrize(
+    "failure", [aiohttp.ServerDisconnectedError(), aiohttp.ClientOSError()]
+)
+async def test_real_transport_cannot_replay_put(hass, failure):
+    """Run aiohttp's retry loop with an entirely fake connection."""
+    client = DiveraAPIClient(hass, BASE)
+    assert client._session is DiveraAPIClient(hass, BASE)._session
+    with patch.object(
+        client._session.connector, "connect", return_value=MagicMock()
+    ), patch.object(
+        aiohttp.ClientRequest, "send", side_effect=failure
+    ) as send, pytest.raises(
+        HomeAssistantError
+    ) as error:
+        await client._request("alarms", "PUT", payload={"title": MARKER})
+    assert error.value.translation_key == "api_write_unknown"
+    send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("body", [{}, [], {"success": "true"}, {"message": MARKER}])
+async def test_unconfirmed_write_is_unknown(hass, aioclient_mock, body, caplog):
+    aioclient_mock.post(BASE + "alarms", json=body)
+    with pytest.raises(HomeAssistantError) as error:
+        await DiveraAPIClient(hass, BASE)._request("alarms", "POST")
+    assert error.value.translation_key == "api_write_unknown"
+    assert MARKER not in caplog.text
+    assert aioclient_mock.call_count == 1
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+async def test_connector_failure_precedes_write(hass, method):
+    """A failed connection cannot have delivered an alarm."""
+    client = DiveraAPIClient(hass, BASE)
+    failure = ClientConnectorDNSError(
+        MagicMock(host="example.invalid", port=443, ssl=True), OSError(-2, MARKER)
     )
-
-    class ErrCtx:
-        async def __aenter__(self):
-            raise err
-
-        async def __aexit__(self, *exc):
-            return False
-
-    def fake_request(*args, **kwargs):
-        call_count["n"] += 1
-        return ErrCtx() if call_count["n"] == 1 else FakeCtx(ok)
-
-    mock_session.request = fake_request
-    client = _make_client(hass, mock_session)
-    client._max_retries = 2
-
-    data = await client._request("/v2/pullall", "GET")
-    assert data == {"success": True}
-    assert call_count["n"] == 2
-
-
-async def test_request_maps_timeout_to_not_ready(
-    hass: HomeAssistant, mock_session: MagicMock
-) -> None:
-    """Timeout after all retries raises ConfigEntryNotReady with URL hint."""
-
-    from homeassistant.exceptions import ConfigEntryNotReady
-
-    mock_session.request = MagicMock(side_effect=TimeoutError())
-    client = _make_client(hass, mock_session)
-    client._max_retries = 1
-
-    with pytest.raises(ConfigEntryNotReady) as exc_info:
-        await client._request("/v2/pullall", "GET")
-
-    err = exc_info.value
-    assert err.translation_key == "api_timeout"
-    placeholders = err.translation_placeholders
-    assert placeholders["method"] == "GET"
-    assert placeholders["url"].startswith("https://www.divera247.com/api/v2/pullall")
-    assert placeholders["attempts"] == "2"
-
-
-async def test_request_maps_5xx_to_not_ready(
-    hass: HomeAssistant, mock_session: MagicMock
-) -> None:
-    """Persistent 5xx after retries raises ConfigEntryNotReady."""
-    from aiohttp import ClientResponseError, RequestInfo
-    from homeassistant.exceptions import ConfigEntryNotReady
-
-    err = ClientResponseError(
-        RequestInfo("https://www.divera247.com/api/v2/pullall", "GET", {}),
-        (),
-        status=500,
-        message="Internal Server Error",
-    )
-    mock_session.request = MagicMock(side_effect=err)
-    client = _make_client(hass, mock_session)
-    client._max_retries = 1
-
-    with pytest.raises(ConfigEntryNotReady) as exc_info:
-        await client._request("/v2/pullall", "GET")
-
-    err = exc_info.value
-    assert err.translation_key == "api_unavailable"
-    assert err.translation_placeholders["status"] == "500"
-
-
-async def test_request_maps_401_to_auth_failed(
-    hass: HomeAssistant, mock_session: MagicMock
-) -> None:
-    """401 is not retried and raises ConfigEntryAuthFailed."""
-    from aiohttp import ClientResponseError, RequestInfo
-    from homeassistant.exceptions import ConfigEntryAuthFailed
-
-    err = ClientResponseError(
-        RequestInfo("https://www.divera247.com/api/v2/pullall", "GET", {}),
-        (),
-        status=401,
-        message="Unauthorized",
-    )
-    mock_session.request = MagicMock(side_effect=err)
-    client = _make_client(hass, mock_session)
-    client._max_retries = 2
-
-    with pytest.raises(ConfigEntryAuthFailed) as exc_info:
-        await client._request("/v2/pullall", "GET")
-
-    err = exc_info.value
-    assert err.translation_key == "api_invalid_credentials"
-    assert err.translation_placeholders["status"] == "401"
-    assert mock_session.request.call_count == 1
+    with patch.object(
+        client._session.connector, "connect", side_effect=failure
+    ) as connect, patch.object(aiohttp.ClientRequest, "send") as send, pytest.raises(
+        ConfigEntryNotReady
+    ) as err:
+        await client._request("alarms", method, payload={"title": MARKER})
+    assert err.value.translation_key == "api_connect_failed"
+    assert MARKER not in "".join(traceback.format_exception(err.value))
+    connect.assert_awaited_once()
+    send.assert_not_called()

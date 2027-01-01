@@ -1,77 +1,62 @@
-"""Tests for DiveraControl config flow."""
+"""Tests for protected setup and configuration changes."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
-from homeassistant.core import HomeAssistant
+import voluptuous as vol
+from homeassistant.data_entry_flow import FlowResultType
 
-from custom_components.diveracontrol.config_flow import (
-    ABORT_REASON_ALREADY_CONFIGURED,
-    ABORT_REASON_MERGE_SUCCESS,
-    ABORT_REASON_NO_HUBS,
-    ABORT_REASON_UNKNOWN_STEP,
-    DiveraControlConfigFlow,
-    ERROR_API_KEY,
-    ERROR_LOGIN,
-    STEP_API_KEY,
-    STEP_LOGIN,
-    STEP_MULTI_CLUSTER,
-    STEP_USER,
+from custom_components.diveracontrol.config_flow import DiveraControlConfigFlow
+from custom_components.diveracontrol.options_flow import DiveraControlOptionsFlow
+
+
+@pytest.mark.parametrize("step", ["accesskey", "login"])
+async def test_reject_insecure_endpoint(hass, aioclient_mock, step):
+    flow = DiveraControlConfigFlow()
+    flow.hass = hass
+    credentials = (
+        {"accesskey": "test"}
+        if step == "accesskey"
+        else {"username": "test", "password": "test"}
+    )
+    result = await getattr(flow, f"async_step_{step}")(
+        {**credentials, "base_api_url": "http://offline.invalid/"}
+    )
+    assert result["errors"] == {"base": "invalid_url"}
+    assert result["step_id"] == step
+    assert aioclient_mock.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "change", [{"base_api_url": "https://other.invalid/"}, {"home_mode": True}]
 )
+async def test_merge_requires_same_endpoint_and_privacy_mode(hass, change):
+    flow = DiveraControlConfigFlow()
+    flow.hass = hass
+    flow.final_entry = {
+        "cluster_id": "90",
+        "user_cluster_relations": {"42": {"accesskey": "new"}},
+        **change,
+    }
+    entry = MagicMock(data={"cluster_id": "90", "user_cluster_relations": {}})
+    with patch.object(flow, "_async_current_entries", return_value=[entry]):
+        result = await flow._upsert_cluster()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "settings_mismatch"
 
 
-class TestConfigFlowInitialization:
-    """Test config flow initialization."""
-
-    def test_config_flow_init(self, hass: HomeAssistant) -> None:
-        """Test config flow initialization."""
-        flow = DiveraControlConfigFlow()
-        flow.hass = hass
-        assert flow.final_entry is None
-        assert flow.possible_entries == {}
-        assert flow.errors == {}
-
-    def test_form_handlers_defined(self) -> None:
-        """Test that form handlers are defined."""
-        assert DiveraControlConfigFlow.FORM_HANDLERS is not None
-        assert len(DiveraControlConfigFlow.FORM_HANDLERS) > 0
-
-
-class TestConfigFlowStepUser:
-    """Test async_step_user method."""
-
-    @pytest.mark.asyncio
-    async def test_async_step_user_forwards_to_login(self, hass: HomeAssistant) -> None:
-        """Test that step_user forwards to step_login."""
-        flow = DiveraControlConfigFlow()
-        flow.hass = hass
-
-        with patch.object(
-            flow, "async_step_login", new_callable=AsyncMock
-        ) as mock_login:
-            mock_login.return_value = {"type": "form", "step_id": "login"}
-            result = await flow.async_step_user(None)
-            mock_login.assert_called_once_with(None)
-
-
-class TestConfigFlowConstants:
-    """Test config flow constants."""
-
-    def test_abort_reasons_defined(self) -> None:
-        """Test that abort reasons are defined."""
-        assert ABORT_REASON_NO_HUBS == "no_new_hubs_found"
-        assert ABORT_REASON_ALREADY_CONFIGURED == "already_configured"
-        assert ABORT_REASON_MERGE_SUCCESS == "merge_successful"
-        assert ABORT_REASON_UNKNOWN_STEP == "unknown_step"
-
-    def test_error_codes_defined(self) -> None:
-        """Test that error codes are defined."""
-        assert ERROR_API_KEY == "api_key_error"
-        assert ERROR_LOGIN == "login_error"
-
-    def test_step_constants_defined(self) -> None:
-        """Test that step constants are defined."""
-        assert STEP_USER == "user"
-        assert STEP_LOGIN == "login"
-        assert STEP_API_KEY == "accesskey"
-        assert STEP_MULTI_CLUSTER == "multi_cluster"
+async def test_options_do_not_disclose_or_redirect_saved_key(hass):
+    entry = MagicMock(
+        data={
+            "cluster_id": "90",
+            "user_cluster_relations": {"42": {"accesskey": "stored"}},
+        }
+    )
+    flow = DiveraControlOptionsFlow(entry)
+    flow.hass = hass
+    result = await flow.async_step_user_select({"ucr_id": "42"})
+    with pytest.raises(vol.Invalid):
+        result["data_schema"]({})
+    settings = await flow.async_step_cluster_settings()
+    with pytest.raises(vol.Invalid):
+        settings["data_schema"]({"base_api_url": "https://other.invalid/"})

@@ -73,39 +73,35 @@ class DiveraAlarmEvent(BaseDiveraEntity, EventEntity):
         return I_OPEN_ALARM_NOPRIO
 
     async def async_added_to_hass(self) -> None:
-        """Fire the initial event when the entity is added.
-
-        A newly created alarm entity has no restored state and fires its
-        "opened" event immediately, so it never shows up as unknown.
-        After a restart the restored state exists and no "opened" event
-        is fired again for already known alarms.
-        """
+        """Restore existing alarms without reporting a closed alarm as opened."""
         await super().async_added_to_hass()
         alarm_data = self._get_alarm_data()
         if alarm_data is None:
             return
         self._fired_initial_event = True
+        self._fired_closed_event = bool(alarm_data.get("closed"))
         last_state = await self.async_get_last_state()
-        if last_state is None:
-            self._trigger_event("opened", alarm_data)
-        elif alarm_data.get("closed", False):
-            self._fired_closed_event = True
+        # An unavailable state may have no attributes. HA restores the event
+        # type separately even when the previous timestamp is unavailable.
+        event_data = await self.async_get_last_event_data()
+        prior = event_data.last_event_type if event_data else None
+        if prior is None and last_state is not None:
+            prior = last_state.attributes.get("event_type")
+        if (last_state is None and prior is None) or (
+            prior in ("opened", "updated", "closed")
+            and (prior == "closed") != self._fired_closed_event
+        ):
+            self._trigger_event(
+                "closed" if self._fired_closed_event else "opened", alarm_data
+            )
 
     def _handle_coordinator_update(self) -> None:
-        """Fire events on alarm lifecycle transitions.
-
-        - "opened": once, when the alarm first appears
-        - "closed": once, when the alarm changes from open to closed
-        """
+        """Track closure and reopening exactly once per transition."""
         alarm_data = self._get_alarm_data()
-        if alarm_data is None:
-            super()._handle_coordinator_update()
-            return
-
-        if not self._fired_initial_event:
-            self._fired_initial_event = True
-            self._trigger_event("opened", alarm_data)
-        elif not self._fired_closed_event and alarm_data.get("closed", False):
-            self._fired_closed_event = True
-            self._trigger_event("closed", alarm_data)
+        if alarm_data is not None and self.coordinator.last_update_success:
+            closed = bool(alarm_data.get("closed"))
+            if not self._fired_initial_event or self._fired_closed_event != closed:
+                self._trigger_event("closed" if closed else "opened", alarm_data)
+                self._fired_initial_event = True
+                self._fired_closed_event = closed
         super()._handle_coordinator_update()

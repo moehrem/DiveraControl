@@ -1,39 +1,55 @@
-"""Tests for DiveraControl diagnostics."""
+"""Test the complete integration-owned diagnostic payload."""
 
-from unittest.mock import MagicMock
+import json
+import logging
+from types import SimpleNamespace
 
-import pytest
-from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-
-class TestDiagnosticsModule:
-    """Test that diagnostics module exists and has required functions."""
-
-    def test_async_get_config_entry_diagnostics_exists(self) -> None:
-        """Test that async_get_config_entry_diagnostics function exists."""
-        from custom_components.diveracontrol.diagnostics import (
-            async_get_config_entry_diagnostics,
-        )
-
-        assert callable(async_get_config_entry_diagnostics)
-
-    def test_diagnostics_module_import(self) -> None:
-        """Test that diagnostics module can be imported."""
-        from custom_components.diveracontrol import diagnostics
-
-        assert diagnostics is not None
+from custom_components.diveracontrol.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
+from custom_components.diveracontrol.const import (
+    DOMAIN,
+    VERSION,
+    MINOR_VERSION,
+    PATCH_VERSION,
+)
 
 
-class TestConfigEntryStructure:
-    """Test config entry structure expectations."""
-
-    def test_config_entry_has_required_fields(self) -> None:
-        """Test that config entries have required fields."""
-        from custom_components.diveracontrol.const import (
-            D_CLUSTER_ID,
-            D_CLUSTER_NAME,
-        )
-
-        # Verify constants exist
-        assert D_CLUSTER_ID == "cluster_id"
-        assert D_CLUSTER_NAME == "cluster_name"
+async def test_diagnostics_are_technical_only(hass):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "base_api_url": "https://synthetic.invalid/",
+            "cluster_id": "unit-A",
+            "user_cluster_relations": {
+                "u1": {"accesskey": "synthetic", "username": "someone"}
+            },
+            "update_interval_alarm": 30,
+            "update_interval_data": "bad-setting",
+        },
+    )
+    hass.data[DOMAIN] = {
+        "unit-A": {
+            "coordinator": {
+                "u1": SimpleNamespace(
+                    last_update_success=True,
+                    data={"alarm": {"unknown_field": ["address", 12.34]}},
+                )
+            }
+        }
+    }
+    logging.getLogger("custom_components.diveracontrol").warning("Other unit log")
+    result = await async_get_config_entry_diagnostics(hass, entry)
+    assert json.loads(json.dumps(result)) == {
+        "version": f"{VERSION}.{MINOR_VERSION}.{PATCH_VERSION}",
+        "home_mode": False,
+        "configured_users": 1,
+        "active_coordinators": 1,
+        "successful_updates": 1,
+        "intervals": {"update_interval_alarm": 30},
+    }
+    hass.data.pop(DOMAIN)
+    unloaded = await async_get_config_entry_diagnostics(hass, entry)
+    assert unloaded["active_coordinators"] == unloaded["successful_updates"] == 0

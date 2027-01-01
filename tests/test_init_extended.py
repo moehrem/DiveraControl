@@ -33,13 +33,9 @@ class TestAsyncSetup:
         with patch(
             "custom_components.diveracontrol.async_register_services"
         ) as mock_register:
-            with patch(
-                "custom_components.diveracontrol.async_setup_diveracontrol_log_handler"
-            ) as mock_log_handler:
-                result = await async_setup(hass, {})
-                assert result is True
-                mock_register.assert_called_once()
-                mock_log_handler.assert_called_once()
+            result = await async_setup(hass, {})
+            assert result is True
+            mock_register.assert_called_once()
 
 
 class TestAsyncUnloadEntry:

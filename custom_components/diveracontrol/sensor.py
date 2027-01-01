@@ -2,9 +2,12 @@
 
 from collections.abc import Callable
 
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .const import D_ALARM, D_HOME_MODE, D_OPEN_ALARMS, I_COUNTER_ACTIVE_ALARMS
 from .coordinator import DiveraCoordinator
 from .sensor_entity import (
     DiveraAvailabilitySensorManager,
@@ -25,12 +28,20 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Divera sensors."""
 
-    _, coordinators, _ = get_cluster_coordinators_ucrs_from_config_hass(
+    _, coordinators, relations = get_cluster_coordinators_ucrs_from_config_hass(
         config_entry.data, hass
     )
     ucrs: list[DiveraCoordinator] = list(coordinators.values())
 
-    static_sensors = []
+    if config_entry.data.get(D_HOME_MODE, False):
+        async_add_entities(
+            [
+                DiveraHomeAlarmSensor(coordinators[uid], index)
+                for index, uid in enumerate(relations, 1)
+                if uid in coordinators
+            ]
+        )
+        return
 
     for ucr in ucrs:
         # Create manager helpers that handle dynamic sensors
@@ -59,3 +70,23 @@ async def async_setup_entry(
             DiveraUserSensor(ucr),
         ]
         async_add_entities(static_sensors)
+
+
+class DiveraHomeAlarmSensor(CoordinatorEntity[DiveraCoordinator], SensorEntity):
+    """Expose just an alarm count, without a personal device or attributes."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "home_open_alarms"
+    _attr_icon = I_COUNTER_ACTIVE_ALARMS
+
+    def __init__(self, coordinator: DiveraCoordinator, index: int) -> None:
+        super().__init__(coordinator)
+        self._attr_translation_placeholders = {"index": str(index)}
+        self._attr_unique_id = f"{coordinator.ucr_id}_home_open_alarms"
+
+    @property
+    def native_value(self) -> int | None:
+        """Unavailable coordinators must never imply an all-clear."""
+        if not self.coordinator.data:
+            return None
+        return self.coordinator.data[D_ALARM][D_OPEN_ALARMS]

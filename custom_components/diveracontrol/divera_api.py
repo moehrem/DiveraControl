@@ -9,13 +9,12 @@ The module implements:
 - Comprehensive type hints and validation
 """
 
-# from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping
 from enum import Enum
 from typing import Any, Literal, TypeAlias, TypedDict
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import urlencode
 
 from aiohttp import (
     ClientConnectionResetError,
@@ -23,19 +22,28 @@ from aiohttp import (
     ClientConnectorDNSError,
     ClientConnectorError,
     ClientError,
+    ClientHandlerType,
+    ClientOSError,
+    ClientRequest,
+    ClientResponse,
     ClientResponseError,
+    ClientSession,
     ClientSSLError,
     ClientTimeout,
+    DummyCookieJar,
     ServerDisconnectedError,
     ServerTimeoutError,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
 )
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.singleton import singleton
+from yarl import URL
 
 from .const import (
     API_ACCESS_KEY,
@@ -48,7 +56,6 @@ from .const import (
     API_USING_VEHICLE_CREW,
     API_USING_VEHICLE_PROP,
     API_USING_VEHICLE_SET_SINGLE,
-    BASE_API_URL,
     BASE_API_V2_URL,
     D_ACCESSKEY,
     D_BASE_API_URL,
@@ -58,6 +65,7 @@ from .const import (
     D_NAME,
     D_RELATIONS_KEY,
     D_UCR,
+    D_UCR_ACTIVE,
     D_UPDATE_INTERVAL_ALARM,
     D_UPDATE_INTERVAL_DATA,
     D_USER,
@@ -66,7 +74,6 @@ from .const import (
     PERM_ALARM,
     PERM_MESSAGES,
     PERM_NEWS,
-    PERM_STATUS_VEHICLE,
     UPDATE_INTERVAL_ALARM,
     UPDATE_INTERVAL_DATA,
 )
@@ -113,6 +120,60 @@ class ConfigFlowErrorCode(str, Enum):
 # ========== Base API Client ==========
 
 
+def is_valid_base_url(value: str) -> bool:
+    """Accept an HTTPS server, optionally with an installation path and port."""
+    if not isinstance(value, str) or any(
+        c.isspace() or not c.isprintable() or c in "\\?#" for c in value
+    ):
+        return False
+    try:
+        url = URL(value)
+        return bool(
+            value.lower().startswith("https://")
+            and url.host
+            and url.port
+            and url.raw_user is None
+            and url.raw_password is None
+        )
+    except ValueError:
+        return False
+
+
+async def _prevent_write_retry(
+    request: ClientRequest, handler: ClientHandlerType
+) -> ClientResponse:
+    """Prevent aiohttp from replaying a PUT after a connection loss."""
+    try:
+        return await handler(request)
+    except ClientConnectorError:
+        # The connector failed before sending anything. aiohttp does not retry it.
+        raise
+    except (ClientOSError, ServerDisconnectedError):
+        if request.method == "GET":
+            raise
+        # These two exception types trigger an internal retry for idempotent
+        # methods. Divera may already have applied the operation.
+        raise ClientError("Write interrupted") from None
+
+
+@singleton(f"{DOMAIN}_http_session")
+def _get_session(hass: HomeAssistant) -> ClientSession:
+    """Share one isolated session across entries, independent of entry unload."""
+    session = async_create_clientsession(
+        hass,
+        auto_cleanup=False,
+        cookie_jar=DummyCookieJar(),
+        middlewares=(_prevent_write_retry,),
+    )
+
+    @callback
+    def detach_session(_event: Event) -> None:
+        session.detach()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_CLOSE, detach_session)
+    return session
+
+
 class DiveraAPIClient:
     """Base class for Divera API clients with shared functionality.
 
@@ -136,7 +197,12 @@ class DiveraAPIClient:
             timeout: Request timeout in seconds. Defaults to 10.
             max_retries: Maximum number of retries for failed requests. Defaults to 5.
         """
-        self._session = async_get_clientsession(hass)
+        if not is_valid_base_url(base_url):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_invalid_url"
+            )
+        self.read_only = False
+        self._session = _get_session(hass)
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
         self._max_retries = max_retries
@@ -156,33 +222,6 @@ class DiveraAPIClient:
             url = f"{url}?{urlencode(params)}"
         return url
 
-    def _redact_url(self, url: str, sensitive_keys: set[str] | None = None) -> str:
-        """Redact sensitive data from URL for safe logging.
-
-        Args:
-            url: URL to redact.
-            sensitive_keys: Set of parameter names to redact. Defaults to
-            API_ACCESS_KEY.
-
-        Returns:
-            URL with sensitive data replaced by asterisks.
-        """
-        if sensitive_keys is None:
-            sensitive_keys = {API_ACCESS_KEY, D_ACCESSKEY, "password"}
-
-        if not url:
-            return url
-
-        parsed = urlparse(url)
-        query_params = parse_qs(parsed.query, keep_blank_values=True)
-
-        for key in sensitive_keys:
-            if key in query_params:
-                query_params[key] = ["***"]
-
-        redacted_query = urlencode(query_params, doseq=True)
-        return urlunparse(parsed._replace(query=redacted_query))
-
     async def _request(
         self,
         endpoint: str,
@@ -191,46 +230,16 @@ class DiveraAPIClient:
         payload: Mapping[str, Any] | None = None,
         timeout: float | None = None,
     ) -> DiveraAPIResponse:
-        """Make a request to the Divera API with retry logic.
-
-        Retries transient failures (HTTP 5xx, timeouts) with linear backoff,
-        then classifies the final failure into the matching Home Assistant
-        exception type.
-
-        Args:
-            endpoint: API endpoint path.
-            method: HTTP method (GET, POST, PUT, DELETE, etc.).
-            params: Query parameters for the request.
-            payload: Data to send with the request (for POST/PUT).
-            timeout: Request timeout in seconds. Uses instance timeout if None.
-
-        Returns:
-            DiveraAPIResponse: JSON response from the API.
-
-        Raises:
-            ConfigEntryAuthFailed: If authentication fails (HTTP 401/403).
-            ConfigEntryNotReady: If the API is unavailable (HTTP 5xx or timeout).
-            HomeAssistantError: For other API errors.
-        """
-        effective_timeout = timeout if timeout is not None else self._timeout
+        """Retry transient reads only. A lost write response is not a rejection."""
+        if self.read_only and method != "GET":
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_read_only"
+            )
         url = self._build_url(endpoint, params)
-
-        # Identify sensitive keys for URL redaction
-        sensitive_keys = {API_ACCESS_KEY, D_ACCESSKEY}
-        if params:
-            sensitive_keys.update(
-                k for k in params if "key" in k.lower() or "password" in k.lower()
-            )
-
-        for attempt in range(self._max_retries + 1):
-            _LOGGER.debug(
-                "API request [attempt %d]: %s %s",
-                attempt + 1,
-                method,
-                self._redact_url(url, sensitive_keys),
-                extra={"endpoint": endpoint},
-            )
-
+        write = method != "GET" and endpoint != f"{BASE_API_V2_URL}{API_AUTH_LOGIN}"
+        retries = self._max_retries if method == "GET" else 0
+        for attempt in range(retries + 1):
+            _LOGGER.debug("Divera API %s attempt %d", method, attempt + 1)
             try:
                 async with self._session.request(
                     method,
@@ -241,154 +250,98 @@ class DiveraAPIClient:
                         "Content-Type": "application/json",
                         "User-Agent": "HomeAssistant-DiveraControl",
                     },
-                    timeout=ClientTimeout(total=effective_timeout),
+                    timeout=ClientTimeout(
+                        total=timeout if timeout is not None else self._timeout
+                    ),
+                    allow_redirects=False,
                 ) as response:
-                    response_data = await response.json()
-
-                    # Check for Divera-specific success flag
-                    # IMPORTANT: Divera API may return HTTP 200 even for
-                    # application-level errors, so check the 'success' field
-                    # in the response
-                    if (
-                        response.status == 200
-                        and response_data.get("success") is not True
-                    ):
-                        raise HomeAssistantError(
-                            f"Divera API error: "
-                            f"{response_data.get('message', 'Unknown error')}"
-                        )
-
                     response.raise_for_status()
-                    return response_data
-
-            except (ClientResponseError, TimeoutError) as err:
-                retryable = isinstance(err, TimeoutError) or err.status >= 500
-                if retryable and attempt < self._max_retries:
-                    _LOGGER.warning(
-                        "Divera API %s, retrying... (%d/%d)",
-                        (
-                            "timeout"
-                            if isinstance(err, TimeoutError)
-                            else f"server error (HTTP {err.status})"
+                    if 300 <= response.status < 400:
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="api_http_error",
+                            translation_placeholders={"status": str(response.status)},
+                        )
+                    body = await response.json()
+                    if isinstance(body, dict) and body.get("success") is True:
+                        return body
+                    rejected = isinstance(body, dict) and body.get("success") is False
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key=(
+                            "api_write_unknown"
+                            if write and not rejected
+                            else "api_invalid_response"
                         ),
-                        attempt + 1,
-                        self._max_retries,
                     )
-                    await asyncio.sleep(1 * (attempt + 1))  # Linear backoff
+            except (ClientError, TimeoutError, ValueError) as err:
+                status = err.status if isinstance(err, ClientResponseError) else 0
+                transient = isinstance(err, TimeoutError) or status >= 500
+                if transient and attempt < retries:
+                    await asyncio.sleep(attempt + 1)
                     continue
-                raise self._classify_request_error(err, method, url, sensitive_keys)
+                # Never include aiohttp's original exception or URL in a traceback.
+                raise self._request_error(
+                    err, status, method, write, attempt + 1
+                ) from None
 
-            except ClientError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="api_connect_failed",
-                    translation_placeholders={
-                        "method": method,
-                        "url": self._request_url_for_log(err, url, sensitive_keys),
-                        "details": self._describe_client_error(err),
-                    },
-                ) from err
+        raise RuntimeError("Invalid retry count")
 
-        raise RuntimeError(  # pragma: no cover - loop always returns or raises
-            "unreachable: last attempt always returns or raises"
-        )
-
-    def _request_url_for_log(
-        self, err: ClientError, url: str, sensitive_keys: set[str]
-    ) -> str:
-        """Return the redacted URL of a failed request.
-
-        Prefers the URL recorded by aiohttp in the error and falls back to
-        the locally built URL when none is available.
-
-        Args:
-            err: The ClientError raised by aiohttp.
-            url: Locally built request URL as fallback.
-            sensitive_keys: Parameter names to redact.
-
-        Returns:
-            Redacted URL safe for user-facing messages.
-        """
-        request_url = getattr(getattr(err, "request_info", None), "real_url", None)
-        if request_url:
-            return self._redact_url(str(request_url), sensitive_keys)
-        return self._redact_url(url, sensitive_keys)
-
-    def _classify_request_error(
-        self,
-        err: Exception,
-        method: str,
-        url: str,
-        sensitive_keys: set[str],
-    ) -> Exception:
-        """Map a non-retryable request failure to a Home Assistant exception.
-
-        Args:
-            err: TimeoutError or ClientResponseError after retries are exhausted.
-            method: HTTP method of the failed request.
-            url: Redacted-safe request URL (redaction applied here).
-            sensitive_keys: Parameter names to redact in the URL.
-
-        Returns:
-            The Home Assistant exception to raise.
-        """
+    def _request_error(
+        self, err: Exception, status: int, method: str, write: bool, attempts: int
+    ) -> HomeAssistantError:
+        """Map request failures to safe, structured errors."""
+        if status in (401, 403):
+            return ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="api_invalid_credentials",
+                translation_placeholders={"status": str(status)},
+            )
+        if status == 429:
+            return ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="api_unavailable",
+                translation_placeholders={"status": str(status)},
+            )
+        if 400 <= status < 500 and status != 408:
+            return HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="api_http_error",
+                translation_placeholders={"status": str(status)},
+            )
+        if write and not isinstance(err, ClientConnectorError):
+            return HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_write_unknown"
+            )
         if isinstance(err, TimeoutError):
             return ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="api_timeout",
-                translation_placeholders={
-                    "method": method,
-                    "url": self._redact_url(url, sensitive_keys),
-                    "attempts": str(self._max_retries + 1),
-                },
+                translation_placeholders={"method": method, "attempts": str(attempts)},
             )
-        assert isinstance(err, ClientResponseError)
-        if err.status in (401, 403):
-            return ConfigEntryAuthFailed(
-                translation_domain=DOMAIN,
-                translation_key="api_invalid_credentials",
-                translation_placeholders={"status": str(err.status)},
-            )
-        if err.status >= 500:
+        if status >= 500:
             return ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="api_unavailable",
-                translation_placeholders={"status": str(err.status)},
+                translation_placeholders={"status": str(status)},
             )
-        return HomeAssistantError(
+        if isinstance(err, (ValueError, ClientResponseError)):
+            return HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_invalid_response"
+            )
+        assert isinstance(err, ClientError)
+        return ConfigEntryNotReady(
             translation_domain=DOMAIN,
-            translation_key="api_http_error",
+            translation_key="api_connect_failed",
             translation_placeholders={
-                "status": str(err.status),
-                "message": err.message,
+                "method": method,
+                "details": self._describe_client_error(err),
             },
         )
 
-    # ========== Config Flow Helper Methods ==========
-
     @staticmethod
     def _describe_client_error(err: ClientError) -> str:
-        """Build a human-readable description of an aiohttp ClientError.
-
-        Extracts the structured information carried by aiohttp connection
-        errors (os_error with errno/strerror, affected host/port, SSL
-        certificate errors) and translates them into an actionable message.
-
-        Args:
-            err: The ClientError raised by aiohttp.
-
-        Returns:
-            Human-readable, multi-sentence description of the failure.
-        """
-        parts: list[str] = [str(err) or err.__class__.__name__]
-
-        os_error = getattr(err, "os_error", None)
-        if os_error is not None:
-            if os_error.errno is not None and os_error.strerror:
-                parts.append(f"OS error {os_error.errno}: {os_error.strerror}")
-            elif str(os_error) and str(os_error) not in parts[0]:
-                parts.append(str(os_error))
-
+        """Describe only the exception category. Its message may contain credentials."""
         hint: str | None = None
         if isinstance(err, ClientConnectorDNSError):
             hint = (
@@ -404,11 +357,7 @@ class DiveraAPIClient:
         elif isinstance(err, ClientSSLError):
             hint = "TLS/SSL handshake failed. A filtering proxy may interfere."
         elif isinstance(err, ServerDisconnectedError):
-            hint = (
-                "The Divera server closed the connection unexpectedly. "
-                "This is usually temporary; the request will be retried "
-                "automatically."
-            )
+            hint = "The Divera server closed the connection unexpectedly."
         elif isinstance(err, ServerTimeoutError):
             hint = "The connection to the Divera server timed out."
         elif isinstance(err, ClientConnectionResetError):
@@ -418,10 +367,7 @@ class DiveraAPIClient:
                 "The TCP connection could not be established. Check network "
                 "and firewall (outbound HTTPS to the Divera API host)."
             )
-        if hint:
-            parts.append(hint)
-
-        return " ".join(parts)
+        return hint or type(err).__name__
 
     async def _request_pull_all(self, accesskey: str) -> dict[str, Any]:
         """Request pull_all data from Divera API for config flow.
@@ -486,70 +432,52 @@ class DiveraAPIClient:
         """
         clusters: dict[str, ClusterEntry] = {}
 
-        data_ucr = data_pull_all.get(D_DATA, {}).get(D_UCR, {})
-        data_user = data_pull_all.get(D_DATA, {}).get(D_USER, {})
+        content = data_pull_all.get(D_DATA)
+        if not isinstance(content, dict):
+            raise TypeError("Missing discovery data")
+        data_ucr = content.get(D_UCR, {})
+        data_user = content.get(D_USER, {})
+        if not isinstance(data_ucr, dict) or not isinstance(data_user, dict):
+            raise TypeError("Invalid discovery data")
         user_name = (
             f"{data_user.get('firstname', '')} {data_user.get('lastname', '')}".strip()
         )
 
         for ucr, data in data_ucr.items():
-            cluster_id = str(data.get(D_CLUSTER_ID, ""))
-            if not cluster_id:
+            if not ucr or not isinstance(data, dict):
+                raise TypeError("Invalid user relation")
+            raw_id = data.get(D_CLUSTER_ID)
+            if not raw_id:
                 continue
-
-            clusters[cluster_id] = {
-                "cluster_id": cluster_id,
-                "cluster_name": data.get(D_NAME),
-                "base_api_url": base_api_url,
-                "update_interval_data": update_interval_data,
-                "update_interval_alarm": update_interval_alarm,
-                "user_cluster_relations": {
-                    ucr: {
-                        D_USERNAME: user_name,
-                        D_ACCESSKEY: accesskey,
-                    },
+            if isinstance(raw_id, bool) or not isinstance(raw_id, (int, str)):
+                raise TypeError("Invalid unit ID")
+            cluster_id = str(raw_id)
+            cluster = clusters.setdefault(
+                cluster_id,
+                {
+                    D_CLUSTER_ID: cluster_id,
+                    D_CLUSTER_NAME: data.get(D_NAME),
+                    D_BASE_API_URL: base_api_url,
+                    D_UPDATE_INTERVAL_DATA: update_interval_data,
+                    D_UPDATE_INTERVAL_ALARM: update_interval_alarm,
+                    D_RELATIONS_KEY: {},
                 },
+            )
+            cluster[D_RELATIONS_KEY][ucr] = {
+                D_USERNAME: user_name,
+                D_ACCESSKEY: accesskey,
             }
 
         return clusters
 
-    def _format_auth_errors(self, raw_errors: dict | list | str) -> dict[str, str]:
-        """Format authentication errors into a standard dictionary.
-
-        Args:
-            raw_errors: Raw error data from API response.
-
-        Returns:
-            dict: Formatted error dictionary with 'base' key.
-        """
-        if isinstance(raw_errors, list):
-            return {"base": "; ".join(str(err) for err in raw_errors)}
-
-        if isinstance(raw_errors, dict):
-            error_messages = []
-            for value in raw_errors.values():
-                if isinstance(value, str):
-                    error_messages.append(value)
-                elif isinstance(value, list):
-                    error_messages.extend(str(item) for item in value)
-                else:
-                    error_messages.append(str(value))
-            return {"base": "; ".join(error_messages)}
-
-        return {"base": str(raw_errors)}
-
+    @staticmethod
     def _validate_relation_entry(
-        self,
-        ucr_id: str,
         relation: dict[str, Any],
-        cluster_id: str,
     ) -> ConfigFlowErrorCode | None:
         """Validate a single relation entry.
 
         Args:
-            ucr_id: User cluster relation ID.
             relation: Relation data to validate.
-            cluster_id: Parent cluster ID.
 
         Returns:
             ConfigFlowErrorCode if validation fails, None otherwise.
@@ -601,7 +529,7 @@ class DiveraAPIClient:
             return ConfigFlowErrorCode.MISSING_CLUSTER_FIELDS
 
         # Validate cluster field types
-        if not isinstance(entry.get(D_CLUSTER_ID), str):
+        if not isinstance(cluster_id, str) or entry[D_CLUSTER_ID] != cluster_id:
             return ConfigFlowErrorCode.INVALID_CLUSTER_STRUCTURE
         if not isinstance(entry.get(D_CLUSTER_NAME), str):
             return ConfigFlowErrorCode.INVALID_CLUSTER_STRUCTURE
@@ -619,8 +547,8 @@ class DiveraAPIClient:
         if not relations:
             return ConfigFlowErrorCode.EMPTY_RELATIONS
 
-        for ucr_id, relation in relations.items():
-            relation_error = self._validate_relation_entry(ucr_id, relation, cluster_id)
+        for relation in relations.values():
+            relation_error = self._validate_relation_entry(relation)
             if relation_error:
                 return relation_error
 
@@ -664,28 +592,13 @@ class DiveraAPIClient:
         """
         try:
             data_auth = await self._request_auth_login(username, password)
-
-            if not data_auth.get("success", False):
-                _LOGGER.debug(
-                    "Login failed: %s", data_auth.get("message", "Unknown error")
-                )
-                return ""
-
-            access_token = (
-                data_auth.get("data", {}).get("user", {}).get("access_token", "")
-            )
-            if not access_token:
-                _LOGGER.debug("No access token in response")
-                return ""
-
-            return access_token
-
-        except (ClientError, TimeoutError, ConfigEntryAuthFailed) as err:
-            _LOGGER.error("Connection error during login validation: %s", err)
+        except ConfigEntryAuthFailed:
             return ""
-        except Exception:
-            _LOGGER.exception("Unexpected error during login validation")
+        user = data_auth.get("data") or {}
+        if not isinstance(user, dict) or not isinstance(user.get("user"), dict):
             return ""
+        token = user["user"].get("access_token")
+        return token if isinstance(token, str) else ""
 
     async def _fetch_and_validate_clusters(
         self,
@@ -712,12 +625,6 @@ class DiveraAPIClient:
         try:
             data_pull_all = await self._request_pull_all(accesskey)
 
-            if not data_pull_all.get("success", False):
-                validation_errors["base"] = str(
-                    data_pull_all.get("message", "Unknown error")
-                )
-                return validation_errors, clusters
-
             clusters = self._map_to_clusters(
                 data_pull_all,
                 accesskey,
@@ -731,15 +638,13 @@ class DiveraAPIClient:
             if not is_valid:
                 return entry_errors, {}
 
-        except ConfigEntryAuthFailed as err:
-            _LOGGER.debug("Authentication failed while fetching clusters: %s", err)
+        except ConfigEntryAuthFailed:
             validation_errors["base"] = ConfigFlowErrorCode.INVALID_ACCESSKEY.value
-        except (ClientError, TimeoutError):
+        except (ConfigEntryNotReady, ClientError, TimeoutError):
             validation_errors["base"] = ConfigFlowErrorCode.CANNOT_CONNECT.value
-        except (TypeError, AttributeError):
+        except TypeError:
             validation_errors["base"] = ConfigFlowErrorCode.NO_DATA.value
-        except Exception:
-            _LOGGER.exception("Unexpected error in _fetch_and_validate_clusters")
+        except HomeAssistantError:
             validation_errors["base"] = ConfigFlowErrorCode.UNKNOWN.value
 
         return validation_errors, clusters
@@ -759,7 +664,6 @@ class DiveraAPIClient:
                 - accesskey: API access key (optional)
                 - username: Username for login (optional)
                 - password: Password for login (optional)
-                - base_api_url: Base API URL (optional)
                 - update_interval_data: Data update interval (optional)
                 - update_interval_alarm: Alarm update interval (optional)
 
@@ -772,7 +676,8 @@ class DiveraAPIClient:
         accesskey: str = ""
 
         # Extract configuration
-        base_api_url = user_input.get(D_BASE_API_URL, BASE_API_URL)
+        # Save only the target used to verify this credential.
+        base_api_url = self._base_url
         update_interval_data = user_input.get(
             D_UPDATE_INTERVAL_DATA, UPDATE_INTERVAL_DATA
         )
@@ -782,11 +687,17 @@ class DiveraAPIClient:
 
         # Step 1: Get accesskey (either from input or via login)
         if D_ACCESSKEY in user_input:
-            accesskey = str(user_input[D_ACCESSKEY]).strip()
+            if isinstance(user_input[D_ACCESSKEY], str):
+                accesskey = user_input[D_ACCESSKEY].strip()
         elif "username" in user_input and "password" in user_input:
             username = str(user_input["username"]).strip()
-            password = str(user_input["password"]).strip()
-            accesskey = await self._get_accesskey_from_login(username, password)
+            password = str(user_input["password"])
+            try:
+                accesskey = await self._get_accesskey_from_login(username, password)
+            except ConfigEntryNotReady:
+                return {"base": ConfigFlowErrorCode.CANNOT_CONNECT.value}, clusters
+            except HomeAssistantError:
+                return {"base": ConfigFlowErrorCode.NO_DATA.value}, clusters
             if not accesskey:
                 return {"base": ConfigFlowErrorCode.INVALID_CREDENTIALS.value}, clusters
 
@@ -823,6 +734,9 @@ class DiveraAPI(DiveraAPIClient):
         base_url: str,
         timeout: float = 10.0,
         max_retries: int = 5,
+        *,
+        read_only: bool = False,
+        cluster_id: str | None = None,
     ) -> None:
         """Initialize the API client.
 
@@ -830,11 +744,15 @@ class DiveraAPI(DiveraAPIClient):
             hass: Home Assistant instance.
             ucr_id: user_cluster_relation, the ID to identify the Divera-user.
             accesskey: API key to access Divera API.
+            cluster_id: Unit expected in the account mapping, when supplied.
+            read_only: Block all runtime writes even with broad upstream permissions.
             base_url: Base URL for the Divera API.
             timeout: Request timeout in seconds. Defaults to 10.
             max_retries: Maximum number of retries for failed requests. Defaults to 5.
         """
         super().__init__(hass, base_url, timeout, max_retries)
+        self.read_only = read_only
+        self.cluster_id = cluster_id
         self.ucr_id = ucr_id
         self.accesskey = accesskey
         self.permissions = DiveraPermissions()
@@ -877,6 +795,21 @@ class DiveraAPI(DiveraAPIClient):
 
         return await self._request(endpoint, method, params=params, payload=payload)
 
+    def _matches_account(self, data: dict[str, Any]) -> bool:
+        """Reject contradictory identity fields before applying data or access flags."""
+        if D_UCR_ACTIVE in data and str(data[D_UCR_ACTIVE]) != self.ucr_id:
+            return False
+        if D_UCR not in data:
+            return True
+        relations = data[D_UCR]
+        if not isinstance(relations, dict):
+            return False
+        relation = relations.get(self.ucr_id)
+        return isinstance(relation, dict) and (
+            self.cluster_id is None
+            or str(relation.get(D_CLUSTER_ID)) == self.cluster_id
+        )
+
     async def get_pull_all(self) -> DiveraAPIResponse:
         """GET all data for user cluster relation from the Divera API.
 
@@ -886,11 +819,15 @@ class DiveraAPI(DiveraAPIClient):
         Returns:
             DiveraAPIResponse: JSON response from the API.
         """
-        _LOGGER.debug("Fetching all data for cluster %s", self.ucr_id)
         data = await self._api_request(f"{BASE_API_V2_URL}{API_PULL_ALL}", "GET")
 
-        if data.get("success", False):
-            self.permissions.replace_permissions_from_ucr_data(data)
+        content = data.get(D_DATA)
+        if not isinstance(content, dict) or not self._matches_account(content):
+            self.permissions.replace_permissions_from_ucr_data({})
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_invalid_response"
+            )
+        self.permissions.replace_permissions_from_ucr_data(data)
 
         return DiveraAPIResponse(data)
 
@@ -906,7 +843,6 @@ class DiveraAPI(DiveraAPIClient):
             HomeAssistantError: If user lacks PERM_ALARM permission.
         """
         self.permissions.check(PERM_ALARM)
-        _LOGGER.debug("Posting new alarm for cluster %s", self.ucr_id)
         await self._api_request(
             f"{BASE_API_V2_URL}{API_ALARM}", "POST", payload=payload
         )
@@ -922,7 +858,6 @@ class DiveraAPI(DiveraAPIClient):
             HomeAssistantError: If user lacks PERM_ALARM permission.
         """
         self.permissions.check(PERM_ALARM)
-        _LOGGER.debug("Updating alarm %s for cluster %s", alarm_id, self.ucr_id)
         await self._api_request(
             f"{BASE_API_V2_URL}{API_ALARM}/{alarm_id}",
             "PUT",
@@ -940,7 +875,6 @@ class DiveraAPI(DiveraAPIClient):
             HomeAssistantError: If user lacks PERM_ALARM permission.
         """
         self.permissions.check(PERM_ALARM)
-        _LOGGER.debug("Closing alarm %s for cluster %s", alarm_id, self.ucr_id)
         await self._api_request(
             f"{BASE_API_V2_URL}{API_ALARM}/close/{alarm_id}",
             "POST",
@@ -959,10 +893,6 @@ class DiveraAPI(DiveraAPIClient):
             payload (dict): Dictionary of data to send to Divera-API.
 
         """
-
-        _LOGGER.debug(
-            "Posting to confirm alarm %s for cluster %s", alarm_id, self.ucr_id
-        )
 
         self.permissions.check(PERM_ALARM)
 
@@ -987,13 +917,7 @@ class DiveraAPI(DiveraAPIClient):
                 given vehicle.
         """
         if not self.permissions.can_write_vehicle_status(vehicle_id):
-            raise HomeAssistantError(
-                f"Permission to set the status of vehicle {vehicle_id} denied "
-                f"for cluster '{self.ucr_id}'"
-            )
-        _LOGGER.debug(
-            "Posting vehicle status for vehicle %s, cluster %s", vehicle_id, self.ucr_id
-        )
+            raise HomeAssistantError("Permission to set vehicle status denied")
         await self._api_request(
             f"{BASE_API_V2_URL}{API_USING_VEHICLE_SET_SINGLE}/{vehicle_id}",
             "POST",
@@ -1009,7 +933,6 @@ class DiveraAPI(DiveraAPIClient):
         Returns:
             DiveraAPIResponse: JSON response from the API.
         """
-        _LOGGER.debug("Getting vehicle properties for vehicle %s", vehicle_id)
         return await self._api_request(
             f"{BASE_API_V2_URL}{API_USING_VEHICLE_PROP}/get/{vehicle_id}",
             "GET",
@@ -1027,14 +950,10 @@ class DiveraAPI(DiveraAPIClient):
             payload: Dictionary of data to send to Divera-API.
 
         Raises:
-            HomeAssistantError: If user lacks PERM_STATUS_VEHICLE permission.
+            HomeAssistantError: If this vehicle is outside the permitted set.
         """
-        self.permissions.check(PERM_STATUS_VEHICLE)
-        _LOGGER.debug(
-            "Posting vehicle properties for vehicle %s, cluster %s",
-            vehicle_id,
-            self.ucr_id,
-        )
+        if not self.permissions.can_write_vehicle_status(vehicle_id):
+            raise HomeAssistantError("Permission to update vehicle denied")
         await self._api_request(
             f"{BASE_API_V2_URL}{API_USING_VEHICLE_PROP}/set/{vehicle_id}",
             "POST",
@@ -1058,16 +977,10 @@ class DiveraAPI(DiveraAPIClient):
             payload: Dictionary of data to send to Divera-API.
 
         Raises:
-            HomeAssistantError: If mode is invalid or user lacks PERM_STATUS_VEHICLE
-            permission.
+            HomeAssistantError: If mode is invalid or vehicle access is denied.
         """
-        self.permissions.check(PERM_STATUS_VEHICLE)
-        _LOGGER.debug(
-            "Posting %s crew members to vehicle %s, cluster %s",
-            mode,
-            vehicle_id,
-            self.ucr_id,
-        )
+        if not self.permissions.can_write_vehicle_status(vehicle_id):
+            raise HomeAssistantError("Permission to update vehicle denied")
 
         endpoint = f"{BASE_API_V2_URL}{API_USING_VEHICLE_CREW}/{mode}/{vehicle_id}"
 
@@ -1076,10 +989,7 @@ class DiveraAPI(DiveraAPIClient):
         elif mode == "reset":
             method = "DELETE"
         else:
-            raise HomeAssistantError(
-                f"Invalid mode '{mode}' for crew management, must be 'add', 'remove', "
-                f"or 'reset'"
-            )
+            raise HomeAssistantError("Invalid crew management mode")
 
         await self._api_request(endpoint, method, payload=payload)
 
@@ -1095,7 +1005,6 @@ class DiveraAPI(DiveraAPIClient):
             HomeAssistantError: If user lacks PERM_MESSAGES permission.
         """
         self.permissions.check(PERM_MESSAGES)
-        _LOGGER.debug("Posting message for cluster %s", self.ucr_id)
         await self._api_request(
             f"{BASE_API_V2_URL}{API_MESSAGES}", "POST", payload=payload
         )
@@ -1112,7 +1021,6 @@ class DiveraAPI(DiveraAPIClient):
             HomeAssistantError: If user lacks PERM_NEWS permission.
         """
         self.permissions.check(PERM_NEWS)
-        _LOGGER.debug("Posting news for cluster %s", self.ucr_id)
         await self._api_request(f"{BASE_API_V2_URL}{API_NEWS}", "POST", payload=payload)
 
     # ========== User Status Methods ==========
@@ -1128,11 +1036,7 @@ class DiveraAPI(DiveraAPIClient):
         """
         status_id = payload.get("Status", {}).get("id")
         if not self.permissions.can_write_user_status(status_id):
-            raise HomeAssistantError(
-                f"Permission to set the user status {status_id} denied "
-                f"for cluster '{self.ucr_id}'"
-            )
-        _LOGGER.debug("Posting user status update for cluster %s", self.ucr_id)
+            raise HomeAssistantError("Permission to set user status denied")
         await self._api_request(
             f"{BASE_API_V2_URL}{API_USER_STATUS}", "POST", payload=payload
         )

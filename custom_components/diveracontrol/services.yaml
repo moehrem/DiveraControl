@@ -1,11 +1,11 @@
 request_refresh:
   target:
-    entity:
+    device:
       integration: diveracontrol
 
 post_vehicle_status:
   target:
-    entity:
+    device:
       integration: diveracontrol
   fields:
     vehicle:
@@ -53,7 +53,7 @@ post_vehicle_status:
 
 post_alarm:
   target:
-    entity:
+    device:
       integration: diveracontrol
   fields:
     title:
@@ -281,7 +281,7 @@ post_alarm:
 
 put_alarm:
   target:
-    entity:
+    device:
       integration: diveracontrol
   fields:
     alarm_id:
@@ -522,7 +522,7 @@ put_alarm:
 
 post_close_alarm:
   target:
-    entity:
+    device:
       integration: diveracontrol
   fields:
     alarm_id:
@@ -552,7 +552,7 @@ post_close_alarm:
 
 post_confirm_alarm:
   target:
-    entity:
+    device:
       integration: diveracontrol
   fields:
     alarm_id:
@@ -582,7 +582,7 @@ post_confirm_alarm:
 
 post_message:
   target:
-    entity:
+    device:
       integration: diveracontrol
   fields:
     message_channel_id:
@@ -604,7 +604,7 @@ post_message:
       selector:
         boolean:
     text:
-      required: false
+      required: true
       example: "Dies ist eine Testnachricht."
       selector:
         text:
@@ -612,7 +612,7 @@ post_message:
 
 post_using_vehicle_property:
   target:
-    entity:
+    device:
       integration: diveracontrol
   fields:
     vehicle:
@@ -634,7 +634,7 @@ post_using_vehicle_property:
 
 post_using_vehicle_crew:
   target:
-    entity:
+    device:
       integration: diveracontrol
   fields:
     vehicle:
@@ -665,7 +665,7 @@ post_using_vehicle_crew:
 
 post_news:
   target:
-    entity:
+    device:
       integration: diveracontrol
   fields:
     title:
@@ -818,17 +818,17 @@ post_news:
 
 post_user_status:
   target:
-    entity:
+    device:
       integration: diveracontrol
   fields:
     id:
-      required: false
+      required: true
       example: 67890
       selector:
-        entity:
-          integration: diveracontrol
-          multiple: true
-          domain: select
+        number:
+          min: 1
+          max: 2147483647
+          mode: box
     vehicle:
       required: false
       example: 123456
