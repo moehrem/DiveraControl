@@ -366,7 +366,9 @@ class TestResolveAlarmIdUseLastAlarm:
 
     def test_message_rules_with_toggle(self):
         """post_message rules accept the toggle as alarm source."""
-        _validate_data({"use_last_alarm": True}, POST_MESSAGE_VALIDATION_RULES)
+        _validate_data(
+            {"use_last_alarm": True, "text": "Test"}, POST_MESSAGE_VALIDATION_RULES
+        )
         with pytest.raises(ServiceValidationError):
             _validate_data(
                 {"message_channel_id": 5, "use_last_alarm": True},
@@ -867,3 +869,12 @@ async def test_unknown_result_refreshes_without_repeating(hass):
     assert err.value.translation_key == "api_write_unknown"
     api.post_alarms.assert_awaited_once()
     coordinator.async_request_refresh.assert_awaited_once()
+
+
+@pytest.mark.parametrize("text", [None, "", "  "])
+def test_message_requires_text(text):
+    with pytest.raises(ServiceValidationError) as err:
+        _validate_data(
+            {"message_channel_id": 1, "text": text}, POST_MESSAGE_VALIDATION_RULES
+        )
+    assert err.value.translation_key == "no_message_text"

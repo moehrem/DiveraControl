@@ -111,6 +111,11 @@ POST_MESSAGE_VALIDATION_RULES = {
         ),
         "error_key": "no_message_channel_or_alarm_id",
     },
+    "text": {
+        "condition": lambda data: not isinstance(data.get("text"), str)
+        or not data["text"].strip(),
+        "error_key": "no_message_text",
+    },
 }
 
 POST_USING_VEHICLE_PROPERTY_VALIDATION_RULES = {

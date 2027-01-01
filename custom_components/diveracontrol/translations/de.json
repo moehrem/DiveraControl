@@ -53,7 +53,15 @@
       "unknown": "Unbekannter Fehler",
       "invalid_url": "Verwende eine HTTPS-Adresse ohne Anmeldedaten, Abfrage oder Fragment.",
       "invalid_accesskey": "Ungültiger API-Schlüssel.",
-      "wrong_account": "Der Schlüssel passt nicht zu dieser Einheit und diesem Benutzer."
+      "wrong_account": "Der Schlüssel passt nicht zu dieser Einheit und diesem Benutzer.",
+      "no_clusters_found": "Keine zugänglichen Einheiten gefunden.",
+      "invalid_cluster_structure": "Die Angaben zur Einheit oder zum Benutzer sind unvollständig.",
+      "missing_cluster_fields": "Die Angaben zur Einheit oder zum Benutzer sind unvollständig.",
+      "invalid_relation_structure": "Die Angaben zur Einheit oder zum Benutzer sind unvollständig.",
+      "missing_relation_fields": "Die Angaben zur Einheit oder zum Benutzer sind unvollständig.",
+      "invalid_accesskey_type": "Die Angaben zur Einheit oder zum Benutzer sind unvollständig.",
+      "invalid_username_type": "Die Angaben zur Einheit oder zum Benutzer sind unvollständig.",
+      "empty_relations": "Die Angaben zur Einheit oder zum Benutzer sind unvollständig."
     },
     "abort": {
       "new_data_only": "Die Konfiguration wurde abgeschlossen.\n\nFolgende Einheiten wurden erstellt: {new_data}",
@@ -466,18 +474,15 @@
     },
     "stale_permissions": {
       "message": "Änderungen erst nach einer erfolgreichen Aktualisierung möglich."
+    },
+    "no_message_text": {
+      "message": "Gib einen Nachrichtentext ein."
     }
   },
   "services": {
     "request_refresh": {
       "name": "Datenaktualisierung anfordern",
-      "description": "Löst für das ausgewählte Gerät (Nutzer) eine sofortige Aktualisierung aller Divera-Daten aus.",
-      "fields": {
-        "device": {
-          "name": "Gerät",
-          "description": "(Erforderlich) Geräte-ID des DiveraControl-Geräts, für das die Daten aktualisiert werden sollen."
-        }
-      }
+      "description": "Löst für das ausgewählte Gerät (Nutzer) eine sofortige Aktualisierung aller Divera-Daten aus."
     },
     "post_vehicle_status": {
       "name": "Fahrzeugstatus und -daten ändern",
@@ -875,31 +880,7 @@
         },
         "text": {
           "name": "Nachricht",
-          "description": "(Optional) Textinhalt der Nachricht."
-        },
-        "scene_object": {
-          "name": "Objektinformationen",
-          "description": "(Optional) Objektinformationen."
-        },
-        "caller": {
-          "name": "Anrufer",
-          "description": "(Optional) Anruferinformationen."
-        },
-        "patient": {
-          "name": "Patient",
-          "description": "(Optional) Patienteninformationen."
-        },
-        "units": {
-          "name": "Beteiligte Einsatzmittel",
-          "description": "(Optional) Informationen zu beteiligten Einsatzmitteln."
-        },
-        "remarks": {
-          "name": "Bemerkungen",
-          "description": "(Optional) Bemerkungen."
-        },
-        "message_channel": {
-          "name": "Nachrichtenkanal erstellen",
-          "description": "(Optional) Nachrichtenkanal erstellen, falls keiner für den Alarm existiert."
+          "description": "Erforderlicher Nachrichtentext."
         },
         "use_last_alarm": {
           "name": "Letzten Alarm verwenden",

@@ -53,7 +53,15 @@
       "unknown": "Unknown error",
       "invalid_url": "Use an HTTPS address without credentials, query or fragment.",
       "invalid_accesskey": "Invalid API key.",
-      "wrong_account": "The key does not match this unit and user."
+      "wrong_account": "The key does not match this unit and user.",
+      "no_clusters_found": "No accessible units found.",
+      "invalid_cluster_structure": "The unit or user information is incomplete.",
+      "missing_cluster_fields": "The unit or user information is incomplete.",
+      "invalid_relation_structure": "The unit or user information is incomplete.",
+      "missing_relation_fields": "The unit or user information is incomplete.",
+      "invalid_accesskey_type": "The unit or user information is incomplete.",
+      "invalid_username_type": "The unit or user information is incomplete.",
+      "empty_relations": "The unit or user information is incomplete."
     },
     "abort": {
       "new_data_only": "Configuration completed.\n\nThe following units were created: {new_data}",
@@ -62,7 +70,6 @@
       "no_new_hubs_found": "No new units were found.",
       "missing_entry_id": "Hub ID could not be determined.",
       "hub_not_found": "Hub was not found.",
-      "reconfigure_failed": "Reconfiguration failed. Check logs for details.",
       "reconfigure_successful": "Reconfiguration successful.",
       "unknown_step": "Unknown configuration step, setup aborted.",
       "merge_successful": "User added to unit.",
@@ -467,18 +474,15 @@
     },
     "stale_permissions": {
       "message": "Wait for a successful refresh before making changes."
+    },
+    "no_message_text": {
+      "message": "Enter the message text."
     }
   },
   "services": {
     "request_refresh": {
       "name": "Request data refresh",
-      "description": "Triggers an immediate refresh of all Divera data for the selected user device.",
-      "fields": {
-        "device": {
-          "name": "Device",
-          "description": "(Required) Device ID of the DiveraControl device to refresh."
-        }
-      }
+      "description": "Triggers an immediate refresh of all Divera data for the selected user device."
     },
     "post_vehicle_status": {
       "name": "Change vehicle status and data",
@@ -876,31 +880,7 @@
         },
         "text": {
           "name": "Message",
-          "description": "(Optional) Text content of the message"
-        },
-        "scene_object": {
-          "name": "Object information",
-          "description": "(Optional) Object information"
-        },
-        "caller": {
-          "name": "Caller",
-          "description": "(Optional) Caller information"
-        },
-        "patient": {
-          "name": "Patient",
-          "description": "(Optional) Patient information"
-        },
-        "units": {
-          "name": "Alerted units",
-          "description": "(Optional) List of alerted units"
-        },
-        "remarks": {
-          "name": "Remarks",
-          "description": "(Optional) Remarks"
-        },
-        "message_channel": {
-          "name": "Create message channel",
-          "description": "(Optional) Create message channel if none exists for the alarm"
+          "description": "Required message text."
         },
         "use_last_alarm": {
           "name": "Use last alarm",

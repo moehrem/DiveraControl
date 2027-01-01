@@ -646,7 +646,7 @@ async def async_get_action_capabilities(
                         else vol.Coerce(int)
                     ),
                     vol.Optional("use_last_alarm"): BooleanSelector(),
-                    vol.Optional("text"): str,
+                    vol.Required("text"): str,
                 }
             )
         }
