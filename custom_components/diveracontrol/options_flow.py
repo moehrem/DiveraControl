@@ -4,30 +4,24 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlowResult, OptionsFlow
-from homeassistant.helpers.selector import (
-    TextSelector,
-    TextSelectorConfig,
-    TextSelectorType,
-)
 
 from .calendar_filters import normalize_calendar_filter
 from .const import (
-    BASE_API_URL,
     D_ACCESSKEY,
-    D_BASE_API_URL,
     D_CALENDAR_FILTER,
     D_CLUSTER_NAME,
+    D_HOME_MODE,
     D_RELATIONS_KEY,
     D_UPDATE_INTERVAL_ALARM,
     D_UPDATE_INTERVAL_DATA,
     D_USERNAME,
-    UPDATE_INTERVAL_ALARM,
-    UPDATE_INTERVAL_DATA,
 )
+from .credentials import validate_replacement
 from .schemas import (
     get_calendar_filter_form_schema,
     get_options_form_schema,
     get_reconfigure_cluster_form_schema,
+    replacement_key_schema,
 )
 
 
@@ -56,18 +50,6 @@ class DiveraControlOptionsFlow(OptionsFlow):
             if isinstance(relation_data, dict)
         }
 
-    @staticmethod
-    def _user_api_key_schema(selected_relation: dict[str, Any]) -> vol.Schema:
-        """Return schema for updating one user's API key."""
-        return vol.Schema(
-            {
-                vol.Required(
-                    D_ACCESSKEY,
-                    default=selected_relation.get(D_ACCESSKEY, ""),
-                ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
-            }
-        )
-
     async def async_step_init(
         self,
         user_input: dict[str, Any] | None = None,
@@ -87,20 +69,7 @@ class DiveraControlOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Manage cluster-wide integration options."""
         if user_input is None:
-            defaults = {
-                D_UPDATE_INTERVAL_DATA: self._config_entry.data.get(
-                    D_UPDATE_INTERVAL_DATA,
-                    UPDATE_INTERVAL_DATA,
-                ),
-                D_UPDATE_INTERVAL_ALARM: self._config_entry.data.get(
-                    D_UPDATE_INTERVAL_ALARM,
-                    UPDATE_INTERVAL_ALARM,
-                ),
-                D_BASE_API_URL: self._config_entry.data.get(
-                    D_BASE_API_URL,
-                    BASE_API_URL,
-                ),
-            }
+            defaults = dict(self._config_entry.data)
             return self.async_show_form(
                 step_id="cluster_settings",
                 data_schema=get_options_form_schema(defaults),
@@ -115,7 +84,7 @@ class DiveraControlOptionsFlow(OptionsFlow):
                 **self._config_entry.data,
                 D_UPDATE_INTERVAL_DATA: user_input[D_UPDATE_INTERVAL_DATA],
                 D_UPDATE_INTERVAL_ALARM: user_input[D_UPDATE_INTERVAL_ALARM],
-                D_BASE_API_URL: user_input[D_BASE_API_URL],
+                D_HOME_MODE: user_input[D_HOME_MODE],
             },
         )
         await self.hass.config_entries.async_reload(self._config_entry.entry_id)
@@ -155,10 +124,21 @@ class DiveraControlOptionsFlow(OptionsFlow):
         if selected_relation is None:
             return self.async_abort(reason="unknown_step")
 
-        if user_input is None:
+        errors = {}
+        if user_input is not None:
+            error = await validate_replacement(
+                self.hass,
+                self._config_entry,
+                self._selected_ucr_id,
+                user_input[D_ACCESSKEY],
+            )
+            if error:
+                errors["base"] = error
+        if user_input is None or errors:
             return self.async_show_form(
                 step_id="user_api_key",
-                data_schema=self._user_api_key_schema(selected_relation),
+                data_schema=replacement_key_schema(),
+                errors=errors,
                 description_placeholders={
                     "cluster_name": self._cluster_name(),
                     "username": selected_relation.get(
@@ -174,7 +154,7 @@ class DiveraControlOptionsFlow(OptionsFlow):
         updated_relations = dict(raw_relations)
         updated_relations[selected_key] = {
             **selected_relation,
-            D_ACCESSKEY: user_input[D_ACCESSKEY],
+            D_ACCESSKEY: user_input[D_ACCESSKEY].strip(),
         }
 
         self.hass.config_entries.async_update_entry(

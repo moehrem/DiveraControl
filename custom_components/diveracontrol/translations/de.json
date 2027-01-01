@@ -2,26 +2,33 @@
   "title": "DiveraControl",
   "config": {
     "step": {
-      "user": {},
+      "user": {
+        "menu_options": {
+          "login": "Benutzeranmeldung",
+          "accesskey": "Eingabe des API-Schlüssel"
+        }
+      },
       "login": {
         "title": "Benutzeranmeldung",
-        "description": "Bitte gib einen Nutzernamen und Passwort ein. Die Logindaten werden nur für die initiale Datenabfrage genutzt und nicht gespeichert.\nStelle außerdem das Intervall für Datenabfragen außerhalb und während laufender Alarme ein.",
+        "description": "Das Passwort wird nur zur Anmeldung verwendet. Home Assistant speichert den erhaltenen Schlüssel. Verwende nur eine vertrauenswürdige HTTPS-Adresse.",
         "data": {
           "username": "Benutzername",
           "password": "Passwort",
           "update_interval_data": "Abfrageintervall außerhalb von Alarmen (Sekunden)",
           "update_interval_alarm": "Abfrageintervall während offener Alarme (Sekunden)",
-          "base_api_url": "Basis-API-URL"
+          "base_api_url": "Basis-API-URL",
+          "home_mode": "Heimmodus für die gesamte Einheit (nur Alarmanzahl, keine Schreibzugriffe)"
         }
       },
       "accesskey": {
         "title": "Eingabe des API-Schlüssel",
-        "description": "Falls die Anmeldung fehlschlägt oder ein Systemnutzer angemeldet werden soll, kann hier alternativ der API-Schlüssel des Nutzers eingegeben werden.",
+        "description": "Verwende einen Schlüssel mit minimalen Rechten und eine vertrauenswürdige HTTPS-Adresse.",
         "data": {
           "accesskey": "API-Schlüssel",
           "update_interval_data": "Abfrageintervall außerhalb von Alarmen (Sekunden)",
           "update_interval_alarm": "Abfrageintervall während offener Alarme (Sekunden)",
-          "base_api_url": "Basis-API-URL"
+          "base_api_url": "Basis-API-URL",
+          "home_mode": "Heimmodus für die gesamte Einheit (nur Alarmanzahl, keine Schreibzugriffe)"
         }
       },
       "multi_cluster": {
@@ -31,14 +38,10 @@
           "clusters": "Einheiten"
         }
       },
-      "reconfigure": {
-        "title": "Änderung der Konfiguration für DiveraControl",
-        "description": "Mit Änderung des API-Schlüssels kann ein anderer User zur Einheit hinterlegt werden. Außerdem können die beiden Intervalle neu konfiguriert werden.",
+      "reauth_confirm": {
+        "title": "API-Schlüssel für {username} erneuern",
         "data": {
-          "accesskey": "API-Schlüssel",
-          "update_interval_data": "Abfrageintervall außerhalb von Alarmen (Sekunden)",
-          "update_interval_alarm": "Abfrageintervall während offener Alarme (Sekunden)",
-          "base_api_url": "Basis-API-URL"
+          "accesskey": "API-Schlüssel"
         }
       }
     },
@@ -46,8 +49,11 @@
       "invalid_credentials": "Ungültiger Benutzername oder Passwort.",
       "cannot_connect": "Keine Verbindung zu Divera möglich. Ist die Basis-URL korrekt? Ist Divera im Browser erreichbar?",
       "no_external_url": "Keine externe URL konfiguriert.",
-      "no_data": "Keine Daten erhalten, bitte überprüfe die Protokolle auf Details.",
-      "unknown": "Unbekannter Fehler"
+      "no_data": "Zugang konnte nicht geprüft werden. Prüfe die API-Adresse und den Dienst.",
+      "unknown": "Unbekannter Fehler",
+      "invalid_url": "Verwende eine HTTPS-Adresse ohne Anmeldedaten, Abfrage oder Fragment.",
+      "invalid_accesskey": "Ungültiger API-Schlüssel.",
+      "wrong_account": "Der Schlüssel passt nicht zu dieser Einheit und diesem Benutzer."
     },
     "abort": {
       "new_data_only": "Die Konfiguration wurde abgeschlossen.\n\nFolgende Einheiten wurden erstellt: {new_data}",
@@ -58,7 +64,10 @@
       "hub_not_found": "Hub wurde nicht gefunden.",
       "reconfigure_successful": "Neukonfiguration erfolgreich.",
       "unknown_step": "Unbekannter Konfigurationsschritt, Einrichtung abgebrochen.",
-      "merge_successful": "Neuauthentifizierung erfolgreich."
+      "merge_successful": "Benutzer zur Einheit hinzugefügt.",
+      "reauth_successful": "API-Schlüssel erneuert.",
+      "already_configured": "Bereits eingerichtet.",
+      "settings_mismatch": "Für diese Einheit müssen API-Adresse und Heimmodus übereinstimmen."
     }
   },
   "options": {
@@ -82,7 +91,7 @@
         "data": {
           "update_interval_data": "Abfrageintervall außerhalb von Alarmen (Sekunden)",
           "update_interval_alarm": "Abfrageintervall während offener Alarme (Sekunden)",
-          "base_api_url": "Basis-API-URL"
+          "home_mode": "Heimmodus für die gesamte Einheit (nur Alarmanzahl, keine Schreibzugriffe)"
         }
       },
       "user_select": {
@@ -122,7 +131,12 @@
       }
     },
     "error": {
-      "invalid_calendar_filter": "Ungültige Kalenderfilter. Bitte prüfe die Auswahl."
+      "invalid_calendar_filter": "Ungültige Kalenderfilter. Bitte prüfe die Auswahl.",
+      "invalid_url": "Verwende eine HTTPS-Adresse ohne Anmeldedaten, Abfrage oder Fragment.",
+      "invalid_accesskey": "Ungültiger API-Schlüssel.",
+      "wrong_account": "Der Schlüssel passt nicht zu dieser Einheit und diesem Benutzer.",
+      "cannot_connect": "Keine Verbindung zu Divera möglich. Ist die Basis-URL korrekt? Ist Divera im Browser erreichbar?",
+      "no_data": "Zugang konnte nicht geprüft werden. Prüfe die API-Adresse und den Dienst."
     }
   },
   "issues": {
@@ -141,6 +155,10 @@
     "breaking_changes_v2_0_0": {
       "title": "Aktion erforderlich: **{cluster_name}**",
       "description": "Du hast DiveraControl für **{cluster_name}** auf Version 2.0.0 aktualisiert.\n\n**Wichtig:** Diese Version enthält Breaking Changes in allen Service-Aufrufen und Geräteaktionen.\n\n**Entfernte Funktionen und Entitäten:**\n- Der Webhook-Modus (`use_webhooks`) wurde entfernt. Die Integration nutzt jetzt ausschließlich Polling.\n- Die `sensor.*_vehicle_*`-Entitäten wurden in die Select-Entitäten (`select.*_vehicle_status_*`) integriert. Der Fahrzeugstatus wird jetzt als Option des Selects angezeigt und kann direkt gesetzt werden. Alte Sensor-Entitäten werden nicht mehr erstellt und können gelöscht werden; Fahrzeugdaten stehen weiterhin als Attribute der Select-Entitäten bereit.\n\n**Was du tun musst:**\n1. Überprüfe alle Automationen, die DiveraControl-Services nutzen\n2. Kontrolliere alle Geräteaktionen in deinen Automationen\n3. Aktualisiere die Parameternamen gemäß dem neuen Schema.\n4. Falls du Webhooks oder `sensor.*_vehicle_*`-Entitäten genutzt hast, passe die betroffenen Automationen entsprechend an\n5. Teste alle Automationen und andere Service-Aufrufe, um die Funktionalität sicherzustellen.\n\n**Hinweis:** Diese Benachrichtigung bleibt bestehen, bis du sie nach der Überprüfung deiner Automationen schließt."
+    },
+    "invalid_endpoint": {
+      "title": "HTTPS für {name} erforderlich",
+      "description": "Die gespeicherte API-Adresse ist ungültig. Es wurden keine Zugangsdaten gesendet. Entferne den Eintrag und richte die Einheit mit der endgültigen vertrauenswürdigen HTTPS-Adresse und neuen Zugangsdaten ein."
     }
   },
   "entity": {
@@ -153,6 +171,9 @@
       },
       "user_status": {
         "name": "Nutzerstatus"
+      },
+      "home_open_alarms": {
+        "name": "Offene Alarme · Zugang {index}"
       }
     },
     "calendar": {
@@ -309,10 +330,10 @@
   },
   "exceptions": {
     "api_connect_failed": {
-      "message": "Verbindung zur Divera API fehlgeschlagen ({method} {url}): {details}"
+      "message": "Verbindung zu DIVERA fehlgeschlagen ({method}, {details})."
     },
     "api_timeout": {
-      "message": "Zeitüberschreitung bei Verbindung zur Divera API ({method} {url}) nach {attempts} Versuchen. Prüfe die Netzwerkverbindung oder erhöhe das Timeout."
+      "message": "Zeitüberschreitung bei DIVERA ({method}, {attempts} Versuche)."
     },
     "api_invalid_credentials": {
       "message": "Ungültige Zugangsdaten (HTTP {status})"
@@ -321,7 +342,7 @@
       "message": "Divera API nicht verfügbar (HTTP {status})"
     },
     "api_http_error": {
-      "message": "Divera API Fehler (HTTP {status}): {message}"
+      "message": "DIVERA meldet HTTP {status}."
     },
     "no_device_id": {
       "message": "Keine Geräte-ID angegeben, bitte wähle ein Gerät aus."
@@ -332,32 +353,17 @@
     "no_divera_unit": {
       "message": "Keine Divera-Einheit gefunden."
     },
-    "api_post_vehicle_status_failed": {
-      "message": "Ändern des Fahrzeugstatus und der Daten für {vehicle} fehlgeschlagen: {err}"
-    },
     "no_alarm_title": {
       "message": "Keine Alarmbezeichnung angegeben."
     },
     "no_notification_type": {
       "message": "Keine Benachrichtigungsart angegeben."
     },
-    "api_post_alarm_failed": {
-      "message": "Erstellen des Alarms {title} fehlgeschlagen."
-    },
     "no_alarm_id": {
       "message": "Keine Alarm-ID angegeben."
     },
     "no_status_id": {
       "message": "Keine Status-ID angegeben."
-    },
-    "api_put_alarm_failed": {
-      "message": "Aktualisierung des Alarms {alarm_id} fehlgeschlagen. Fehler: {err}"
-    },
-    "api_post_close_alarm_failed": {
-      "message": "Öffnen/Schließen des Alarms {alarm_id} fehlgeschlagen."
-    },
-    "api_post_confirm_alarm_failed": {
-      "message": "Bestätigung des Alarms {alarm_id} fehlgeschlagen. Fehler: {err}"
     },
     "both_message_channel_and_alarm_id": {
       "message": "Entweder Nachrichtenkanal-ID oder Alarm-ID muss angegeben werden, nicht beides."
@@ -368,12 +374,6 @@
     "no_message_channel": {
       "message": "Kein Nachrichtenkanal für Alarm-ID {alarm_id} gefunden. Überprüfen Sie, ob es einen Nachrichtenkanal für diesen Alarm gibt."
     },
-    "api_post_message_failed": {
-      "message": "Senden der Nachricht an den Kanal {message_channel_id} fehlgeschlagen."
-    },
-    "api_post_using_vehicle_property_failed": {
-      "message": "Senden der Fahrzeugdaten für Fahrzeug-ID {vehicle} fehlgeschlagen."
-    },
     "no_mode_provided": {
       "message": "Kein Modus gewählt. Gültige Werte sind {valid_modes}."
     },
@@ -383,14 +383,8 @@
     "invalid_mode": {
       "message": "Ungültiger Modus {mode} für die Festlegung der Fahrzeugbesatzung, muss hinzufügen, entfernen oder zurücksetzen sein."
     },
-    "api_post_using_vehicle_crew_failed": {
-      "message": "Fehler beim Senden der Fahrzeugbesatzung für Fahrzeug-ID {vehicle}, überprüfen Sie die Protokolle auf Details."
-    },
     "no_news_title": {
       "message": "Kein Titel für die Nachricht angegeben."
-    },
-    "api_post_news_failed": {
-      "message": "Fehler beim Senden der Nachricht, überprüfen Sie die Protokolle auf Details."
     },
     "no_groups_selected": {
       "message": "Empfängerauswahl Gruppen, jedoch wurden keine Gruppen ausgewählt. Bitte wähle mindestens eine Gruppe aus."
@@ -455,11 +449,23 @@
     "invalid_number_of_vehicles": {
       "message": "Ungültige Anzahl von Fahrzeugen angegeben. Es muss genau ein Fahrzeug angegeben werden, es wurden {num_vehicles} angegeben."
     },
-    "api_request_refresh_failed": {
-      "message": "Aktualisieren der Divera-Daten fehlgeschlagen: {err}"
-    },
     "no_last_alarm": {
       "message": "Kein Alarm vorhanden. Die Option 'Letzten Alarm verwenden' kann nicht aufgelöst werden."
+    },
+    "api_invalid_url": {
+      "message": "Verwende eine HTTPS-Adresse ohne Anmeldedaten, Abfrage oder Fragment."
+    },
+    "api_write_unknown": {
+      "message": "Ergebnis unbekannt. Prüfe DIVERA, bevor du den Vorgang wiederholst."
+    },
+    "api_read_only": {
+      "message": "Im Heimmodus sind Änderungen gesperrt."
+    },
+    "api_invalid_response": {
+      "message": "Ungültige Antwort von DIVERA."
+    },
+    "stale_permissions": {
+      "message": "Änderungen erst nach einer erfolgreichen Aktualisierung möglich."
     }
   },
   "services": {
@@ -1040,8 +1046,8 @@
       "description": "Setzt den Nutzerstatus eines Nutzers.",
       "fields": {
         "id": {
-          "name": "Nutzerstatus",
-          "description": "(Erforderlich) Zu setzender Nutzerstatus."
+          "name": "Status-ID",
+          "description": "ID des gewünschten Status für den ausgewählten Nutzer."
         },
         "vehicle": {
           "name": "Fahrzeug",

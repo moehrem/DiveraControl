@@ -24,6 +24,7 @@ from .const import (
     BASE_API_URL,
     D_ACCESSKEY,
     D_BASE_API_URL,
+    D_HOME_MODE,
     D_UPDATE_INTERVAL_ALARM,
     D_UPDATE_INTERVAL_DATA,
     D_USERNAME,
@@ -32,42 +33,38 @@ from .const import (
 )
 
 
-def get_entry_form_schema() -> vol.Schema:
-    """Get the initial entry form schema.
-
-    Returns:
-        vol.Schema: The form schema for initial entry method selection.
-
-    """
-
+def get_options_form_schema(defaults: dict[str, Any]) -> vol.Schema:
+    """Settings shared by setup and the unit options dialog."""
     return vol.Schema(
         {
-            vol.Required("method", default="login"): SelectSelector(
-                SelectSelectorConfig(
-                    options=[
-                        "login",
-                        "accesskey",
-                    ],
-                    translation_key="entry_method_options",
-                    multiple=False,
-                )
-            )
+            vol.Required(
+                D_UPDATE_INTERVAL_DATA,
+                default=defaults.get(D_UPDATE_INTERVAL_DATA, UPDATE_INTERVAL_DATA),
+            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
+            vol.Required(
+                D_UPDATE_INTERVAL_ALARM,
+                default=defaults.get(D_UPDATE_INTERVAL_ALARM, UPDATE_INTERVAL_ALARM),
+            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
+            vol.Required(
+                D_HOME_MODE, default=defaults.get(D_HOME_MODE, False)
+            ): BooleanSelector(),
+        }
+    )
+
+
+def _connection_schema(defaults: dict[str, Any]) -> vol.Schema:
+    return get_options_form_schema(defaults).extend(
+        {
+            vol.Required(
+                D_BASE_API_URL, default=defaults.get(D_BASE_API_URL, BASE_API_URL)
+            ): str
         }
     )
 
 
 def get_login_form_schema(defaults: dict[str, Any]) -> vol.Schema:
-    """Get the login form schema.
-
-    Args:
-        defaults: Dictionary with default values for form fields.
-
-    Returns:
-        vol.Schema: The form schema for login.
-
-    """
-
-    return vol.Schema(
+    """Use a fresh password field on every attempt."""
+    return _connection_schema(defaults).extend(
         {
             vol.Required(
                 CONF_USERNAME, default=defaults.get(CONF_USERNAME, "")
@@ -79,110 +76,24 @@ def get_login_form_schema(defaults: dict[str, Any]) -> vol.Schema:
                     type=TextSelectorType.PASSWORD, autocomplete="current-password"
                 )
             ),
-            vol.Required(
-                D_UPDATE_INTERVAL_DATA,
-                default=defaults.get(D_UPDATE_INTERVAL_DATA, UPDATE_INTERVAL_DATA),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
-            vol.Required(
-                D_UPDATE_INTERVAL_ALARM,
-                default=defaults.get(D_UPDATE_INTERVAL_ALARM, UPDATE_INTERVAL_ALARM),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
-            vol.Required(
-                D_BASE_API_URL, default=defaults.get(D_BASE_API_URL, BASE_API_URL)
-            ): str,
+        }
+    )
+
+
+def replacement_key_schema() -> vol.Schema:
+    """Never prefill a stored key in the form."""
+    return vol.Schema(
+        {
+            vol.Required(D_ACCESSKEY): TextSelector(
+                TextSelectorConfig(type=TextSelectorType.PASSWORD)
+            )
         }
     )
 
 
 def get_api_key_form_schema(defaults: dict[str, Any]) -> vol.Schema:
-    """Get the API key form schema.
-
-    Args:
-        defaults: Dictionary with default values for form fields.
-
-    Returns:
-        vol.Schema: The form schema for API key authentication.
-
-    """
-
-    return vol.Schema(
-        {
-            vol.Required(
-                D_ACCESSKEY, default=defaults.get(D_ACCESSKEY, "")
-            ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
-            vol.Required(
-                D_UPDATE_INTERVAL_DATA,
-                default=defaults.get(D_UPDATE_INTERVAL_DATA, UPDATE_INTERVAL_DATA),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
-            vol.Required(
-                D_UPDATE_INTERVAL_ALARM,
-                default=defaults.get(D_UPDATE_INTERVAL_ALARM, UPDATE_INTERVAL_ALARM),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
-            vol.Required(
-                D_BASE_API_URL, default=defaults.get(D_BASE_API_URL, BASE_API_URL)
-            ): str,
-        }
-    )
-
-
-def get_options_form_schema(defaults: dict[str, Any]) -> vol.Schema:
-    """Get the options form schema for editable cluster settings."""
-
-    return vol.Schema(
-        {
-            vol.Required(
-                D_UPDATE_INTERVAL_DATA,
-                default=defaults.get(D_UPDATE_INTERVAL_DATA, UPDATE_INTERVAL_DATA),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
-            vol.Required(
-                D_UPDATE_INTERVAL_ALARM,
-                default=defaults.get(D_UPDATE_INTERVAL_ALARM, UPDATE_INTERVAL_ALARM),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
-            vol.Required(
-                D_BASE_API_URL, default=defaults.get(D_BASE_API_URL, BASE_API_URL)
-            ): TextSelector(
-                TextSelectorConfig(type=TextSelectorType.TEXT, autocomplete="url")
-            ),
-        }
-    )
-
-
-def get_reconfigure_ucr_form_schema(selected_ucr: dict[str, Any]) -> vol.Schema:
-    """Get the reconfigure form schema for user cluster relations.
-
-    Args:
-        selected_ucr: Dictionary of the selected user cluster relation.
-
-    Returns:
-        vol.Schema: The form schema for reconfiguration of user cluster relations.
-    """
-
-    return vol.Schema(
-        {
-            vol.Required(
-                D_USERNAME, default=selected_ucr.get(D_USERNAME, "")
-            ): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT)),
-            vol.Required(
-                D_ACCESSKEY, default=selected_ucr.get(D_ACCESSKEY, "")
-            ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
-            vol.Required(
-                D_BASE_API_URL,
-                default=selected_ucr.get(D_BASE_API_URL, BASE_API_URL),
-            ): TextSelector(
-                TextSelectorConfig(type=TextSelectorType.TEXT, autocomplete="url")
-            ),
-            vol.Required(
-                D_UPDATE_INTERVAL_DATA,
-                default=selected_ucr.get(D_UPDATE_INTERVAL_DATA, UPDATE_INTERVAL_DATA),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
-            vol.Required(
-                D_UPDATE_INTERVAL_ALARM,
-                default=selected_ucr.get(
-                    D_UPDATE_INTERVAL_ALARM, UPDATE_INTERVAL_ALARM
-                ),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
-        }
-    )
+    """Set up a new unit using an API key."""
+    return _connection_schema(defaults).extend(replacement_key_schema().schema)
 
 
 def get_reconfigure_cluster_form_schema(
@@ -219,21 +130,15 @@ def get_reconfigure_cluster_form_schema(
     )
 
 
-def get_multi_cluster_form_schema(cluster_names: list[str]) -> vol.Schema:
-    """Get the multi-cluster form schema.
-
-    Args:
-        cluster_names: List of available cluster names.
-
-    Returns:
-        vol.Schema: The form schema for cluster selection.
-
-    """
-
+def get_multi_cluster_form_schema(units: dict[str, str]) -> vol.Schema:
+    """Use stable unit IDs even when names are identical."""
+    options: list[SelectOptionDict] = [
+        {"value": uid, "label": f"{name} ({uid})"} for uid, name in units.items()
+    ]
     return vol.Schema(
         {
-            vol.Required("clusters", default=cluster_names[0]): SelectSelector(
-                SelectSelectorConfig(options=cluster_names, multiple=False)
+            vol.Required("clusters"): SelectSelector(
+                SelectSelectorConfig(options=options, multiple=False)
             )
         }
     )
